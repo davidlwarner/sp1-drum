@@ -15,6 +15,19 @@ int main() {
     sp1_drum_voices_set_hat_decay(&synth, 0.50f);
     sp1_drum_voices_set_perc_timbre(&synth, 0.75f);
 
+    sp1_siren_config_t siren_cfg{};
+    siren_cfg.gate = true;
+    siren_cfg.wave = SP1_SIREN_WAVE_SAW_DOWN;
+    siren_cfg.retrig_seq = 1U;
+    siren_cfg.sweep_to_tune = true;
+    siren_cfg.lfo_sync = true;
+    siren_cfg.tune = 0.50f;
+    siren_cfg.lfo_rate = 0.45f;
+    siren_cfg.sweep = 0.30f;
+    siren_cfg.decay_throw = 0.60f;
+    siren_cfg.bpm_x100 = 12000U;
+    sp1_drum_voices_set_siren_ex(&synth, &siren_cfg);
+
     sp1_master_fx_set_dj_filter(&fx, 0.50f, 1.85f);
     sp1_master_fx_set_stutter(&fx, SP1_STUTTER_OFF);
     sp1_master_fx_set_bitcrusher(&fx, 0.0f);

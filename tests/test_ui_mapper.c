@@ -495,7 +495,7 @@ static void test_playback_dub_siren_vs_stopped_function_behavior(void) {
     TEST_ASSERT_EQ_INT(SP1_UI_MODE_PATTERN, sp1_ui_mapper_get_mode(&ui));
 
     /* 2. While PLAYING: holding Function >= 200 ms gates on the Dub Siren,
-     *    Func + F1..F4 modulates Pitch, LFO Rate, LFO Shape, and Siren Delay Send,
+     *    Func + F1..F4 modulates Tune, LFO Rate, Filter Sweep, and Decay+Throw,
      *    and releasing Function closes the gate WITHOUT switching modes! */
     sp1_seq_start(&seq);
     sp1_hal_controls_on_button_event(SP1_BTN_FN, true);
@@ -503,16 +503,16 @@ static void test_playback_dub_siren_vs_stopped_function_behavior(void) {
     poll_and_update_dt(&ui, &seq, 200U); /* >= 200 ms -> Siren active! */
     TEST_ASSERT(sp1_ui_mapper_get_dsp_params(&ui)->siren_gate);
 
-    sp1_hal_controls_on_fader_raw(0U, 3060);              /* Pitch = 0.75 */
+    sp1_hal_controls_on_fader_raw(0U, 3060);              /* Tune = 0.75 */
     sp1_hal_controls_on_fader_raw(1U, 1020);              /* LFO Rate = 0.25 */
-    sp1_hal_controls_on_fader_raw(2U, 1020);              /* LFO Shape = 0.25 (wail) */
-    sp1_hal_controls_on_fader_raw(3U, SP1_FADER_RAW_MAX); /* Delay Send = 1.0 */
+    sp1_hal_controls_on_fader_raw(2U, 1020);              /* Filter Sweep = 0.25 (down) */
+    sp1_hal_controls_on_fader_raw(3U, SP1_FADER_RAW_MAX); /* Decay + Throw = 1.0 */
     poll_and_update_dt(&ui, &seq, 20U);
 
     const sp1_ui_dsp_params_t *dsp = sp1_ui_mapper_get_dsp_params(&ui);
     TEST_ASSERT_FLOAT_NEAR(0.75f, dsp->siren_pitch, 1e-3f);
     TEST_ASSERT_FLOAT_NEAR(0.25f, dsp->siren_lfo_rate, 1e-3f);
-    TEST_ASSERT_FLOAT_NEAR(0.25f, dsp->siren_lfo_shape, 1e-3f);
+    TEST_ASSERT_FLOAT_NEAR(0.25f, dsp->siren_sweep, 1e-3f);
     TEST_ASSERT_FLOAT_NEAR(1.00f, dsp->siren_delay_send, 1e-4f);
 
     /* Expire fader meter (600 ms) while Siren is still held -> Track LEDs animate LFO wave */
@@ -530,6 +530,59 @@ static void test_playback_dub_siren_vs_stopped_function_behavior(void) {
     TEST_ASSERT_EQ_INT(SP1_UI_MODE_PATTERN, sp1_ui_mapper_get_mode(&ui));
     TEST_ASSERT_FLOAT_NEAR(0.75f, dsp->siren_pitch, 1e-3f);
     TEST_ASSERT_FLOAT_NEAR(0.25f, dsp->siren_lfo_rate, 1e-3f);
+
+    /* 3. Hybrid DS71 Pad Triggering (Function + T1..T4) + Rocker Toggles (RWD / FWD) */
+    const uint8_t init_retrig = dsp->siren_retrig_seq;
+    const bool init_s2t = dsp->siren_sweep_to_tune;
+    const bool init_sync = dsp->siren_lfo_sync;
+
+    sp1_hal_controls_on_button_event(SP1_BTN_FN, true);
+    poll_and_update_dt(&ui, &seq, 20U);
+
+    /* Tap T3 (Falling Saw) -> switches wave to 2, increments retrig_seq, gates ON, 300ms LED */
+    sp1_hal_controls_on_button_event(SP1_BTN_TRACK_3, true);
+    poll_and_update_dt(&ui, &seq, 20U);
+    TEST_ASSERT(dsp->siren_gate);
+    TEST_ASSERT_EQ_INT(2, (int)dsp->siren_wave);
+    TEST_ASSERT_EQ_INT((int)(init_retrig + 1U), (int)dsp->siren_retrig_seq);
+    sp1_ui_mapper_render_leds(&ui, &seq, 20U, &leds);
+    TEST_ASSERT_EQ_INT(255, leds.track[2]);
+    TEST_ASSERT_EQ_INT(0, leds.track[0]);
+
+    /* Release T3 while Function stays held -> gate drops so Decay+Sweep tail plays out! */
+    sp1_hal_controls_on_button_event(SP1_BTN_TRACK_3, false);
+    poll_and_update_dt(&ui, &seq, 20U);
+    TEST_ASSERT(!dsp->siren_gate);
+
+    /* Tap T2 (2-Tone Square) while Function still held -> re-triggers cleanly */
+    sp1_hal_controls_on_button_event(SP1_BTN_TRACK_2, true);
+    poll_and_update_dt(&ui, &seq, 20U);
+    TEST_ASSERT(dsp->siren_gate);
+    TEST_ASSERT_EQ_INT(1, (int)dsp->siren_wave);
+    TEST_ASSERT_EQ_INT((int)(init_retrig + 2U), (int)dsp->siren_retrig_seq);
+    sp1_hal_controls_on_button_event(SP1_BTN_TRACK_2, false);
+    poll_and_update_dt(&ui, &seq, 20U);
+    TEST_ASSERT(!dsp->siren_gate);
+
+    /* Function + RWD toggles Sweep-to-Tune; Function + FWD toggles LFO Tempo-Sync */
+    sp1_hal_controls_on_button_event(SP1_BTN_RWD, true);
+    poll_and_update_dt(&ui, &seq, 20U);
+    TEST_ASSERT(dsp->siren_sweep_to_tune == !init_s2t);
+    sp1_hal_controls_on_button_event(SP1_BTN_RWD, false);
+    poll_and_update_dt(&ui, &seq, 20U);
+
+    sp1_hal_controls_on_button_event(SP1_BTN_FWD, true);
+    poll_and_update_dt(&ui, &seq, 20U);
+    TEST_ASSERT(dsp->siren_lfo_sync == !init_sync);
+    sp1_hal_controls_on_button_event(SP1_BTN_FWD, false);
+    poll_and_update_dt(&ui, &seq, 20U);
+
+    /* Release Function after pad/rocker combos -> Mode stays PATTERN, no track mutes leaked */
+    sp1_hal_controls_on_button_event(SP1_BTN_FN, false);
+    poll_and_update_dt(&ui, &seq, 20U);
+    TEST_ASSERT_EQ_INT(SP1_UI_MODE_PATTERN, sp1_ui_mapper_get_mode(&ui));
+    TEST_ASSERT(!sp1_seq_is_track_muted(&seq, 1U));
+    TEST_ASSERT(!sp1_seq_is_track_muted(&seq, 2U));
 
     sp1_seq_stop(&seq);
     sp1_hal_shutdown();

@@ -321,11 +321,25 @@ static void test_kits_channel_strip_tone_detent_and_dub_siren(void) {
     TEST_ASSERT_FLOAT_NEAR(0.0f, sum_r, 1e-6f);
     TEST_ASSERT(sum_send > 0.5f);
 
-    /* 3. Live Dub Siren: steady horn, wail, and 2-tone square LFO modes + smooth release */
+    /* 3. Live Dub Siren: DS71 4 waveforms, calibrated loudness, Sweep+Decay, Tempo-Sync, Kick duck */
     sp1_drum_voices_init(&synth);
-    const float shapes[3] = { 0.50f, 0.15f, 0.90f }; /* Center horn, smooth wail, square siren */
-    for (uint32_t mode_i = 0U; mode_i < 3U; ++mode_i) {
-        sp1_drum_voices_set_siren(&synth, true, 0.55f, 0.65f, shapes[mode_i], 0.75f);
+    for (uint8_t wave_i = 0U; wave_i < SP1_SIREN_WAVE_COUNT; ++wave_i) {
+        const sp1_siren_config_t cfg = {
+            .gate = true,
+            .wave = wave_i,
+            .retrig_seq = (uint8_t)(wave_i + 1U),
+            .sweep_to_tune = true,
+            .lfo_sync = false,
+            .pad = { 0U, 0U, 0U },
+            .tune = 0.55f,
+            .lfo_rate = 0.65f,
+            .sweep = 0.50f,
+            .decay_throw = 0.75f,
+            .bpm_x100 = 12000U
+        };
+        sp1_drum_voices_set_siren_ex(&synth, &cfg);
+        TEST_ASSERT_EQ_INT(0, (int)synth.siren.lfo_phase); /* LFO restarted on retrig_seq */
+
         float siren_peak = 0.0f;
         float siren_send_peak = 0.0f;
         for (uint32_t blk = 0U; blk < 15U; ++blk) {
@@ -341,19 +355,111 @@ static void test_kits_channel_strip_tone_detent_and_dub_siren(void) {
                 }
             }
         }
-        TEST_ASSERT(siren_peak > 0.10f && siren_peak <= 1.0f);
-        TEST_ASSERT(siren_send_peak > 0.05f);
+        /* Calibrated mix level: audible but tamed well below 0.25f (previously ~0.36f) */
+        TEST_ASSERT(siren_peak > 0.05f && siren_peak < 0.25f);
+        TEST_ASSERT(siren_send_peak > 0.02f);
         const float vis = sp1_drum_voices_get_siren_lfo_level(&synth);
         TEST_ASSERT(vis >= 0.0f && vis <= 1.0f);
     }
 
-    /* Release Siren gate -> decays cleanly to inactive silence */
-    sp1_drum_voices_set_siren(&synth, false, 0.55f, 0.65f, 0.90f, 0.75f);
+    /* Short decay (0.0) decays cleanly to inactive silence within ~120 ms (60 blocks) */
+    const sp1_siren_config_t short_rel = {
+        .gate = false,
+        .wave = SP1_SIREN_WAVE_SQUARE,
+        .retrig_seq = 4U,
+        .sweep_to_tune = true,
+        .lfo_sync = false,
+        .pad = { 0U, 0U, 0U },
+        .tune = 0.55f,
+        .lfo_rate = 0.65f,
+        .sweep = 0.20f,
+        .decay_throw = 0.0f,
+        .bpm_x100 = 12000U
+    };
+    sp1_drum_voices_set_siren_ex(&synth, &short_rel);
     for (uint32_t blk = 0U; blk < 60U; ++blk) {
         sp1_drum_voices_render_block(
             &synth, NULL, 0U, main_l, main_r, send_l, send_r, SP1_AUDIO_BLOCK_FRAMES);
     }
-    TEST_ASSERT(!synth.siren.active);
+    TEST_ASSERT(!sp1_drum_voices_is_siren_active(&synth));
+
+    /* Long decay (0.95) with Sweep Down + Sweep-to-Tune stays active past 200 ms and sweeps */
+    sp1_siren_config_t long_cfg = short_rel;
+    long_cfg.gate = true;
+    long_cfg.retrig_seq = 5U;
+    long_cfg.decay_throw = 0.95f;
+    long_cfg.sweep = 0.15f; /* Sweep Down */
+    sp1_drum_voices_set_siren_ex(&synth, &long_cfg);
+    for (uint32_t blk = 0U; blk < 10U; ++blk) {
+        sp1_drum_voices_render_block(
+            &synth, NULL, 0U, main_l, main_r, send_l, send_r, SP1_AUDIO_BLOCK_FRAMES);
+    }
+    long_cfg.gate = false;
+    sp1_drum_voices_set_siren_ex(&synth, &long_cfg);
+    for (uint32_t blk = 0U; blk < 100U; ++blk) {
+        sp1_drum_voices_render_block(
+            &synth, NULL, 0U, main_l, main_r, send_l, send_r, SP1_AUDIO_BLOCK_FRAMES);
+    }
+    TEST_ASSERT(sp1_drum_voices_is_siren_active(&synth));
+    TEST_ASSERT(synth.siren.sweep_env > 0.25f);
+
+    /* Tempo-Sync LFO: doubling BPM doubles LFO phase increment */
+    sp1_siren_config_t sync_cfg = long_cfg;
+    sync_cfg.lfo_sync = true;
+    sync_cfg.lfo_rate = 0.50f;
+    sync_cfg.bpm_x100 = 9000U;
+    sp1_drum_voices_set_siren_ex(&synth, &sync_cfg);
+    const uint32_t inc_90 = synth.siren.lfo_inc;
+    sync_cfg.bpm_x100 = 18000U;
+    sp1_drum_voices_set_siren_ex(&synth, &sync_cfg);
+    const uint32_t inc_180 = synth.siren.lfo_inc;
+    TEST_ASSERT(inc_180 >= (inc_90 * 2U - 2U) && inc_180 <= (inc_90 * 2U + 2U));
+
+    /* Kick side-chain ducking: Track 1 Kick ducks active siren and recovers smoothly */
+    sp1_drum_voices_init(&synth);
+    sp1_drum_voices_set_track_mix(&synth, 0U, 0.0f, 0.50f, 0.0f, 0.50f); /* Mute Kick dry to isolate Siren */
+    sp1_siren_config_t duck_cfg = {
+        .gate = true,
+        .wave = SP1_SIREN_WAVE_TRIANGLE,
+        .retrig_seq = 1U,
+        .sweep_to_tune = false,
+        .lfo_sync = false,
+        .pad = { 0U, 0U, 0U },
+        .tune = 0.50f,
+        .lfo_rate = 0.20f,
+        .sweep = 0.50f,
+        .decay_throw = 0.50f,
+        .bpm_x100 = 12000U
+    };
+    sp1_drum_voices_set_siren_ex(&synth, &duck_cfg);
+    for (uint32_t blk = 0U; blk < 20U; ++blk) {
+        sp1_drum_voices_render_block(
+            &synth, NULL, 0U, main_l, main_r, send_l, send_r, SP1_AUDIO_BLOCK_FRAMES);
+    }
+    float pre_duck_rms = 0.0f;
+    sp1_drum_voices_render_block(
+        &synth, NULL, 0U, main_l, main_r, send_l, send_r, SP1_AUDIO_BLOCK_FRAMES);
+    for (uint32_t i = 0U; i < SP1_AUDIO_BLOCK_FRAMES; ++i) {
+        pre_duck_rms += main_l[i] * main_l[i];
+    }
+
+    sp1_drum_voices_trigger(&synth, 0U, 127U, true); /* Full-velocity accented Kick */
+    TEST_ASSERT(synth.siren.duck_env > 0.90f);
+    float ducked_rms = 0.0f;
+    sp1_drum_voices_render_block(
+        &synth, NULL, 0U, main_l, main_r, send_l, send_r, SP1_AUDIO_BLOCK_FRAMES);
+    for (uint32_t i = 0U; i < SP1_AUDIO_BLOCK_FRAMES; ++i) {
+        ducked_rms += main_l[i] * main_l[i];
+    }
+    /* ~-5 dB duck => RMS power drops noticeably (< 55% of unducked power) */
+    TEST_ASSERT(ducked_rms < pre_duck_rms * 0.55f);
+
+    /* After ~200 ms (100 blocks), duck_env has largely recovered */
+    for (uint32_t blk = 0U; blk < 100U; ++blk) {
+        sp1_drum_voices_render_block(
+            &synth, NULL, 0U, main_l, main_r, send_l, send_r, SP1_AUDIO_BLOCK_FRAMES);
+    }
+    TEST_ASSERT(synth.siren.duck_env < 0.15f);
 }
 
 int main(void) {

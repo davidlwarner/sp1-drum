@@ -24,7 +24,7 @@ The SP-1 has **no screen**. Every musical gesture is organized around **4 dedica
   - **Mode 4 (Performance):** Momentary DJ Tempo Nudge / Bend (`-6%` / `+6%` while held)
 - **Dual-Role `Function (••)` Button (`GPIO P0.27`):**
   - **Short Press (`< 200 ms`, anytime):** Cycles `Mode 1 → Mode 2 → Mode 3 → Mode 4 → Mode 1` and flashes a Mode Toast (`1.2 s` solid + `2x` blinks) on the **4 Side LEDs**.
-  - **Hold While Playing (`>= 200 ms` or `Function + F1–F4`):** Suppresses power-off and fires the live **Dub Siren**, with `F1–F4` sculpting Siren Pitch, LFO Rate, LFO Shape/Depth, and Dub Delay Echo Throw!
+  - **Hold While Playing (`>= 200 ms` or `Function + T1–T4 / F1–F4`):** Suppresses power-off and fires the DS71-inspired **Dub Siren**, with `T1–T4` triggering 4 classic LFO waveforms, `F1–F4` sculpting Tune, LFO Rate, Filter Sweep, and Decay + Dub Echo Throw, and `RWD / FWD` toggling Sweep-to-Tune and LFO Tempo-Sync!
   - **Hold While Stopped (`3.0 s`):** Graceful hardware power-off into nRF52840 `SYSTEM_OFF` (`1.5 s` pocket-safe hold wakes on battery).
 
 ### Anti-Clobber Fader Latching (`16-LSB` Pickup)
@@ -81,17 +81,20 @@ Whenever you switch modes via `Function`, press or release `T1–T4` in Modes 1�
 | **`Hold T1–T4`** | **Momentary Stutter Punch-In** | `T1 = 1/8`, `T2 = 1/16`, `T3 = 1/32`, `T4 = 1/64` beat-repeat (`F1–F4` remain live for FX sweeps!) | Rapid Stutter Pulse |
 | **`Hold RWD / FWD`** | **Momentary DJ Tempo Bend** | Temporary `-6%` (`RWD`) or `+6%` (`FWD`) clock nudge while held; releases cleanly to nominal BPM | Beat Chaser |
 
-### 2.5 Playback Dub Siren (`Hold Function ••` While Playing)
+### 2.5 Playback Dub Siren (`Hold Function ••` While Playing — DS71 & EP-136 Inspired)
 
-While the sequencer is **playing**, the `3.0 s` shutdown timer is disabled. Holding **`Function (••)`** (`>= 200 ms` or immediately upon moving `F1–F4`) triggers a classic Jamaican sound-system **Dub Siren** layered over the beat (`F1–F3` settings are remembered across blasts!):
+While the sequencer is **playing**, the `3.0 s` shutdown timer is disabled. Holding **`Function (••)`** triggers an analog-voiced **Dub Siren** (`LFO → Square-Core VCO → 12 dB Resonant LPF → Decay VCA`) with subtle automatic **Kick side-chain ducking** (`~-5 dB`, `~90 ms` recovery) so the bass drum punches cleanly through every blast. All settings are remembered across blasts:
 
-| Gesture (While Playing) | Siren Parameter | Range / Behavior |
-|---|---|---|
-| **`Hold Function (••)`** | **Siren Gate On** | Smooth clickless `2.5 ms` attack / `8.3 ms` release oscillator blast |
-| **`Function + F1`** | **Siren Base Pitch** | `140 Hz` low horn .. `1,120 Hz` piercing dub siren |
-| **`Function + F2`** | **Siren LFO Rate** | `0.4 Hz` slow rise/fall .. `18.4 Hz` rapid warble |
-| **`Function + F3`** | **Siren LFO Shape & Depth** | Left (`< 0.42`): Smooth Wail · Center (`[0.42..0.58]`): Steady Horn · Right (`> 0.58`): 2-Tone Square Siren |
-| **`Function + F4`** | **Siren Dub Echo Throw** | Feeds the siren into the Tape Ping-Pong Delay with a temporary feedback swell that decays smoothly over `~1.5 s` after release |
+| Gesture (While Playing) | Siren Parameter | Range / Behavior | Track LED Feedback |
+|---|---|---|---|
+| **`Hold Function (••)` alone** | **Continuous Siren Gate** | Gates active preset (`T1–T4`) ON (`>= 200 ms`); releasing `Function` fires the Decay + Filter Sweep tail | Live LFO wave |
+| **`Function + T1–T4`** | **4 DS71 Pad Triggers** | Selects waveform + restarts LFO (`T1` Smooth Triangle, `T2` 2-Tone Square, `T3` Falling Saw Laser, `T4` Rising Saw Alarm). Releasing `T_x` fires the Decay + Sweep tail even while `Function` stays held for rhythmic multi-shot playing! | `300 ms` `DISCRETE` slot flash → Live LFO wave |
+| **`Function + F1`** | **Tune (Base Pitch)** | `65 Hz` deep sub-horn .. `3,200 Hz` classic dub siren | `600 ms` `UNBALANCED_BAR` |
+| **`Function + F2`** | **LFO Rate (Free / Sync)** | **Free:** `0.4..18.0 Hz` · **Tempo-Sync:** 7 beat divisions (`1/2`, `1/4`, `dot 1/8`, `1/8`, `1/16`, `1/16T`, `1/32`) | `600 ms` `UNBALANCED` (Free) / `DISCRETE` 7-div (Sync) |
+| **`Function + F3`** | **Filter Sweep** | Live 12 dB LPF cutoff while held; on release: `< 0.42` **Sweep Down** · `[0.42..0.58]` **Flat** · `> 0.58` **Sweep Up** | `600 ms` `MIDDLE_BALANCED` |
+| **`Function + F4`** | **Decay + Dub Echo Throw** | Coupled VCA Decay tail (`~40 ms` laser zap .. `~1.5 s` dub fade) + Tape Ping-Pong Delay echo throw swell | `600 ms` `UNBALANCED_BAR` |
+| **`Function + RWD`** | **Toggle Sweep-to-Tune** | Routes release Sweep to **Filter-only** ↔ **Filter + VCO Pitch** (classic DS71 rising/falling tail; default ON) | `300 ms` flash (ON = all bright, OFF = center dim) |
+| **`Function + FWD`** | **Toggle LFO Tempo-Sync** | Switches `F2` between **Free Hz** (default) and **Sequencer Beat-Synced** divisions | `300 ms` flash (ON = all bright, OFF = center dim) |
 
 ---
 

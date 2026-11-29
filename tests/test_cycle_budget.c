@@ -138,7 +138,20 @@ static void test_worst_case_polyphonic_dsp_cycle_budget(void) {
     sp1_drum_voices_set_track_mix(&synth, 1U, 0.90f, 0.35f, 0.65f, 0.25f);/* Active LP */
     sp1_drum_voices_set_track_mix(&synth, 2U, 0.85f, 0.65f, 0.25f, 0.80f);/* Active HP */
     sp1_drum_voices_set_track_mix(&synth, 3U, 0.90f, 0.40f, 0.70f, 0.50f);/* Detent bypass */
-    sp1_drum_voices_set_siren(&synth, true, 0.55f, 0.60f, 0.85f, 0.75f);
+    const sp1_siren_config_t siren_cfg = {
+        .gate = true,
+        .wave = SP1_SIREN_WAVE_SAW_DOWN,
+        .retrig_seq = 1U,
+        .sweep_to_tune = true,
+        .lfo_sync = true,
+        .pad = { 0U, 0U, 0U },
+        .tune = 0.55f,
+        .lfo_rate = 0.60f,
+        .sweep = 0.25f,
+        .decay_throw = 0.75f,
+        .bpm_x100 = 12800U
+    };
+    sp1_drum_voices_set_siren_ex(&synth, &siren_cfg);
 
     /* Enable Master FX stages (8 kHz Tape Dub Delay + DJ SVF + Bitcrusher + Siren Throw;
      * punch in 1/32 Stutter once the circular buffer has captured live polyphonic drum audio). */

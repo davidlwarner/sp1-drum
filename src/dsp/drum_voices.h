@@ -277,25 +277,58 @@ typedef struct {
     uint8_t pad[3];
 } sp1_perc_voice_t;
 
-/* Live Jamaican Sound-System Dub Siren Voice (Function hold while playing).
- * Static RAM: 40 bytes. */
+/* Classic Benidub DS71 Bank A LFO Waveforms (triggered via Function + T1..T4). */
+typedef enum {
+    SP1_SIREN_WAVE_TRIANGLE = 0, /* T1: Smooth wailing triangle LFO */
+    SP1_SIREN_WAVE_SQUARE   = 1, /* T2: Classic Jamaican 2-tone square alarm */
+    SP1_SIREN_WAVE_SAW_DOWN = 2, /* T3: Falling saw / dub laser drop */
+    SP1_SIREN_WAVE_SAW_UP   = 3, /* T4: Rising saw / urgent alarm climb */
+    SP1_SIREN_WAVE_COUNT    = 4
+} sp1_siren_wave_t;
+
+/* Extended Dub Siren control snapshot (DS71 + EP-136 tempo-sync controls). */
 typedef struct {
+    bool gate;
+    uint8_t wave;            /* sp1_siren_wave_t [0..3] */
+    uint8_t retrig_seq;      /* Increments on T1..T4 trigger to restart LFO & sweep */
+    bool sweep_to_tune;      /* False: Sweep -> VCF only; True: Sweep -> VCF + VCO pitch */
+    bool lfo_sync;           /* False: Free Hz; True: Tempo-synced beat divisions */
+    uint8_t pad[3];
+    float tune;              /* F1 [0.0f..1.0f]: Base VCO pitch (65 Hz .. 3,200 Hz) */
+    float lfo_rate;          /* F2 [0.0f..1.0f]: Free Hz or 7 tempo divisions */
+    float sweep;             /* F3 [0.0f..1.0f]: <0.42 Down, [0.42..0.58] Flat, >0.58 Up */
+    float decay_throw;       /* F4 [0.0f..1.0f]: Coupled VCA decay + Dub Delay send */
+    uint32_t bpm_x100;       /* Sequencer tempo in BPM*100 (e.g. 12000 = 120.00 BPM) */
+} sp1_siren_config_t;
+
+/* Live Jamaican Sound-System Dub Siren Voice (DS71-inspired VCO -> 12dB LPF -> Decay VCA).
+ * Static RAM: 96 bytes. */
+typedef struct {
+    sp1_svf_t lpf;           /* 12 dB resonant Cytomic TPT LPF (fixed analog Q ~ 2.2) */
     uint32_t osc_phase;
     uint32_t lfo_phase;
     uint32_t lfo_inc;
     float amp_env;
+    float decay_coeff;       /* Per-sample VCA decay multiplier (~40 ms .. 1.5 s) */
+    float duck_env;          /* Subtle Kick side-chain ducking follower [0.0f..1.0f] */
     float base_freq_hz;
-    float lfo_depth_oct;
-    float delay_send;
-    float last_lfo_vis;     /* Normalized [0.0f..1.0f] LFO position for LED wave */
-    uint8_t lfo_mode;       /* 0 = steady horn, 1 = smooth wail, 2 = 2-tone square */
+    float lfo_depth;         /* Per-preset musical modulation depth */
+    float sweep_dir;         /* [-1.0f..+1.0f]: <0 Down, 0 Flat, >0 Up */
+    float sweep_env;         /* Release sweep progress [0.0f..1.0f] */
+    float sweep_rate;        /* Per-sample release sweep step */
+    float base_cutoff_hz;    /* Live LPF cutoff while gated ON */
+    float delay_send;        /* [0.0f..1.0f] */
+    float last_lfo_vis;      /* Normalized [0.0f..1.0f] LFO position for LED wave */
+    uint8_t wave;            /* sp1_siren_wave_t [0..3] */
+    uint8_t last_retrig_seq; /* Tracks T1..T4 retrigger requests */
+    bool sweep_to_tune;
     bool gate;
     bool active;
-    uint8_t pad;
+    uint8_t pad[3];
 } sp1_dub_siren_t;
 
 /* Complete 4-Voice Drum Synthesizer + 4 Channel Strips + Dub Siren State.
- * Static RAM: ~520 bytes total (zero dynamic allocation). */
+ * Static RAM: ~580 bytes total (zero dynamic allocation). */
 typedef struct {
     sp1_kick_voice_t kick;
     sp1_snare_voice_t snare;
@@ -344,7 +377,9 @@ void sp1_drum_voices_set_track_mix(sp1_drum_synth_t *synth,
                                    float delay_send_0_to_1,
                                    float tone_0_to_1);
 
-/* Live Dub Siren control (Function hold during playback) */
+/* Live Dub Siren control (DS71 + EP-136 extended API + legacy wrapper) */
+void sp1_drum_voices_set_siren_ex(sp1_drum_synth_t *synth,
+                                  const sp1_siren_config_t *cfg);
 void sp1_drum_voices_set_siren(sp1_drum_synth_t *synth,
                                bool gate,
                                float pitch_0_to_1,
@@ -352,6 +387,7 @@ void sp1_drum_voices_set_siren(sp1_drum_synth_t *synth,
                                float lfo_shape_0_to_1,
                                float delay_send_0_to_1);
 float sp1_drum_voices_get_siren_lfo_level(const sp1_drum_synth_t *synth);
+bool sp1_drum_voices_is_siren_active(const sp1_drum_synth_t *synth);
 
 /**
  * Render one block (up to 96 frames = 2.0 ms @ 48 kHz) of the 4 drum voices + Dub Siren

@@ -62,6 +62,7 @@ extern "C" {
 #define SP1_UI_BATTERY_TOAST_MS         3000U   /* Stopped Side LED battery bar duration */
 #define SP1_UI_PARAM_METER_FADER_MS     600U    /* Track LED fader meter hold-off */
 #define SP1_UI_PARAM_METER_ROCKER_MS    900U    /* Track LED rocker meter hold-off */
+#define SP1_UI_SIREN_CONFIRM_MS         300U    /* Track LED brief confirmation flash (T1..T4, RWD/FWD) */
 
 /* LED brightness constants (0..255 Q8 PWM targets) */
 #define SP1_UI_LED_TRACK_MUTE_DIM       8U
@@ -87,11 +88,11 @@ typedef enum {
     SP1_LED_METER_UNBALANCED      = 1,  /* Smooth progressive fill LED 1 -> 4 */
     SP1_LED_METER_MIDDLE_BALANCED = 2,  /* Center LED 2+3 lit; fades left (2->1) or right (3->4) */
     SP1_LED_METER_BASE2           = 3,  /* Mod-16 4-bit binary (MSB..LSB): 0/16/32 = 0000 */
-    SP1_LED_METER_DISCRETE        = 4   /* Stepped 1-of-4 or 6-division slot indicator */
+    SP1_LED_METER_DISCRETE        = 4   /* Stepped 1-of-4, 6-div, or 7-div slot indicator */
 } sp1_led_meter_style_t;
 
 /* Complete DSP target parameter snapshot driven by UI Mapper.
- * Static RAM: 172 bytes. */
+ * Static RAM: ~176 bytes. */
 typedef struct {
     /* Master Performance FX & Volume */
     float dj_filter_pos;            /* [0.0f..1.0f], 0.50f = center bypass */
@@ -121,17 +122,21 @@ typedef struct {
     float track_delay_send[SP1_SEQ_NUM_TRACKS]; /* [0.0f..1.0f], Snare/Perc pre-sent */
     float track_tone[SP1_SEQ_NUM_TRACKS];       /* [0.0f..1.0f], 0.50f = flat bypass */
 
-    /* Live Dub Siren (Function hold during playback) */
+    /* Live Dub Siren (DS71 + EP-136: Function hold / Function + T1..T4 during playback) */
     bool siren_gate;
-    uint8_t pad_siren;
-    float siren_pitch;              /* [0.0f..1.0f], remembered across blasts */
-    float siren_lfo_rate;           /* [0.0f..1.0f], remembered across blasts */
-    float siren_lfo_shape;          /* [0.0f..1.0f], remembered across blasts */
-    float siren_delay_send;         /* [0.0f..1.0f], Siren throw & feedback boost */
+    uint8_t siren_wave;             /* [0..3]: T1 Tri, T2 Square, T3 Fall Saw, T4 Rise Saw */
+    uint8_t siren_retrig_seq;       /* Increments on T1..T4 trigger press */
+    bool siren_sweep_to_tune;       /* Function + RWD toggle: Filter-only vs. Filter+Pitch */
+    bool siren_lfo_sync;            /* Function + FWD toggle: Free Hz vs. Tempo-Sync */
+    uint8_t pad_siren[3];
+    float siren_pitch;              /* F1 [0.0f..1.0f]: Base Tune, remembered across blasts */
+    float siren_lfo_rate;           /* F2 [0.0f..1.0f]: Free Hz or 7 synced divisions */
+    float siren_sweep;              /* F3 [0.0f..1.0f]: Bipolar Filter Sweep (Down/Flat/Up) */
+    float siren_delay_send;         /* F4 [0.0f..1.0f]: Coupled Decay + Dub Echo Throw */
 } sp1_ui_dsp_params_t;
 
 /* Screenless 4-Mode UI Gesture & Dual 4-LED State.
- * Static RAM: ~248 bytes (zero dynamic allocation). */
+ * Static RAM: ~256 bytes (zero dynamic allocation). */
 typedef struct {
     sp1_ui_mode_t mode;
     int8_t prev_held_track;                     /* Previously held T1..T4 index (-1 = none) */
@@ -148,8 +153,10 @@ typedef struct {
     uint32_t fn_held_ms;
     bool fn_fader_used;
     bool fn_siren_latched;
+    bool fn_siren_pad_mode;                     /* True once T1..T4 pressed during Function hold */
+    bool fn_action_used;                        /* True on T1..T4, F1..F4, or RWD/FWD during Fn */
     bool siren_active;
-    uint8_t pad0;
+    uint8_t pad0[3];
     float siren_lfo_vis;                        /* [0.0f..1.0f] LFO phase for Track LED wave */
 
     /* Mode 2 RWD/FWD hold auto-repeat & Mode 4 F3 Tape Delay settle timers */

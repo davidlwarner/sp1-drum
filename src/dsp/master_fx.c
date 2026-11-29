@@ -279,8 +279,8 @@ void sp1_master_fx_set_siren_throw(sp1_master_fx_t *fx,
     }
     if (siren_gate) {
         const float th = clamp01(throw_0_to_1);
-        fx->siren_wet_target = th * 0.58f;
-        fx->siren_fb_target = 0.30f + (th * 0.57f); /* Up to 0.87f dub echo throw */
+        fx->siren_wet_target = th * 0.42f;
+        fx->siren_fb_target = 0.25f + (th * 0.51f); /* Up to 0.76f balanced dub echo throw */
     } else {
         fx->siren_wet_target = 0.0f;
         fx->siren_fb_target = 0.0f;

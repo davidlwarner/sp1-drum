@@ -161,12 +161,18 @@ static void sp1_audio_render_cb(int16_t *interleaved_stereo,
                                               dsp->track_tone[t]);
             }
 
-            sp1_drum_voices_set_siren(&g_drum_synth,
-                                      dsp->siren_gate,
-                                      dsp->siren_pitch,
-                                      dsp->siren_lfo_rate,
-                                      dsp->siren_lfo_shape,
-                                      dsp->siren_delay_send);
+            sp1_siren_config_t siren_cfg{};
+            siren_cfg.gate = dsp->siren_gate;
+            siren_cfg.wave = dsp->siren_wave;
+            siren_cfg.retrig_seq = dsp->siren_retrig_seq;
+            siren_cfg.sweep_to_tune = dsp->siren_sweep_to_tune;
+            siren_cfg.lfo_sync = dsp->siren_lfo_sync;
+            siren_cfg.tune = dsp->siren_pitch;
+            siren_cfg.lfo_rate = dsp->siren_lfo_rate;
+            siren_cfg.sweep = dsp->siren_sweep;
+            siren_cfg.decay_throw = dsp->siren_delay_send;
+            siren_cfg.bpm_x100 = sp1_seq_get_bpm_x100(&g_sequencer);
+            sp1_drum_voices_set_siren_ex(&g_drum_synth, &siren_cfg);
 
             sp1_master_fx_set_dj_filter(&g_master_fx, dsp->dj_filter_pos, dsp->dj_resonance_q);
             sp1_master_fx_set_stutter(

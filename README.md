@@ -32,7 +32,7 @@
 - **`Vol-` / `Vol+`:** **100% Standalone Master Volume** (`±8` steps, `0..127`, `800 ms` vertical Side LED HUD, zero button combinations).
 - **`Play`:** **Master Transport Start / Stop** (never used in chords due to `AIN0` resistor-ladder physics).
 - **Short-Press `Function (••)` (`< 200 ms`):** Cycles **`Mode 1 → Mode 2 → Mode 3 → Mode 4 → Mode 1`** and shows a **Mode Toast** on the **4 Side LEDs** (`1.2 s` solid + `2x` blinks).
-- **Hold `Function (••)` While Playing:** Suppresses power-off and triggers the **Dub Siren** (`Func + F1`=Pitch, `F2`=LFO Rate, `F3`=LFO Shape/Depth, `F4`=Dub Echo Throw). While **Stopped**, a `3.0 s` hold enters graceful `SYSTEM_OFF`.
+- **Hold `Function (••)` While Playing:** Suppresses power-off and triggers the DS71-inspired **Dub Siren** (`Func + T1–T4` = 4 classic waveform pad triggers, `F1` = Tune, `F2` = LFO Rate, `F3` = Filter Sweep, `F4` = Decay + Echo Throw, `RWD` = Sweep-to-Tune, `FWD` = LFO Tempo-Sync, with subtle Kick side-chain ducking). While **Stopped**, a `3.0 s` hold enters graceful `SYSTEM_OFF`.
 
 | Mode (Side LED) | Unshifted `F1–F4` | Tap `T1–T4` | `RWD (<<)` / `FWD (>>)` | `Hold T_x + F1 .. F4` |
 |---|---|---|---|---|

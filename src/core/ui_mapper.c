@@ -268,6 +268,20 @@ void sp1_ui_led_render_discrete(uint8_t slot_idx,
     out_leds[2] = 0U;
     out_leds[3] = 0U;
 
+    if (num_slots == 7U) {
+        /* 7 Tempo-Synced LFO Divisions: 1/2, 1/4, dot-1/8, 1/8, 1/16, 1/16T, 1/32 */
+        switch (slot_idx) {
+        case 0U: out_leds[0] = 255U; break;
+        case 1U: out_leds[0] = 180U; out_leds[1] = 180U; break;
+        case 2U: out_leds[1] = 255U; break;
+        case 3U: out_leds[1] = 180U; out_leds[2] = 180U; break;
+        case 4U: out_leds[2] = 255U; break;
+        case 5U: out_leds[2] = 180U; out_leds[3] = 180U; break;
+        default: out_leds[3] = 255U; break;
+        }
+        return;
+    }
+
     if (num_slots == 6U) {
         /* 6 Dub Delay Tempo Divisions: 1/32, 1/16, dot-1/16, 1/8, dot-1/8, 1/4 */
         switch (slot_idx) {
@@ -323,10 +337,14 @@ void sp1_ui_mapper_init(sp1_ui_mapper_t *ui) {
     }
 
     ui->dsp.siren_gate = false;
+    ui->dsp.siren_wave = 0U;            /* T1: Smooth Triangle Wail */
+    ui->dsp.siren_retrig_seq = 0U;
+    ui->dsp.siren_sweep_to_tune = true; /* Classic DS71 Filter+Pitch sweep enabled */
+    ui->dsp.siren_lfo_sync = false;     /* Free Hz default */
     ui->dsp.siren_pitch = 0.42f;
     ui->dsp.siren_lfo_rate = 0.35f;
-    ui->dsp.siren_lfo_shape = 0.78f;
-    ui->dsp.siren_delay_send = 0.65f;
+    ui->dsp.siren_sweep = 0.32f;        /* Classic downward dub sweep */
+    ui->dsp.siren_delay_send = 0.55f;
 }
 
 float sp1_ui_fader_norm_to_nudge_ms(float norm) {
@@ -495,12 +513,16 @@ void sp1_ui_mapper_update_ex(sp1_ui_mapper_t *ui,
     }
 
     /* 3. Function (••) Button:
-     *    - Short press (< 200 ms, no fader moved): Cycle Mode 1 -> 2 -> 3 -> 4 -> 1
-     *    - Hold while Playing (>= 200 ms or + F1–F4): Gate on live Dub Siren */
+     *    - Short press (< 200 ms, no siren/combo used): Cycle Mode 1 -> 2 -> 3 -> 4 -> 1
+     *    - Hold while Playing (>= 200 ms or + F1–F4): Gate on live Dub Siren
+     *    - Function + T1..T4 while Playing: DS71 4-waveform pad triggers (release fires decay tail)
+     *    - Function + RWD / FWD while Playing: Toggle Sweep-to-Tune / LFO Tempo-Sync */
     if ((pressed & SP1_BTN_BIT(SP1_BTN_FN)) != 0U) {
         ui->fn_held_ms = 0U;
         ui->fn_fader_used = false;
         ui->fn_siren_latched = false;
+        ui->fn_siren_pad_mode = false;
+        ui->fn_action_used = false;
         latch_faders(ui, snap);
     } else if (fn_held) {
         ui->fn_held_ms += dt_ms;
@@ -510,11 +532,57 @@ void sp1_ui_mapper_update_ex(sp1_ui_mapper_t *ui,
         /* Suppress stray release actions on any track/rocker buttons pressed during Function */
         ui->btn_consumed_mask |= (uint16_t)(down & (uint16_t)(~SP1_BTN_BIT(SP1_BTN_FN)));
 
-        if (sp1_seq_is_running(seq) &&
-            (ui->fn_held_ms >= SP1_UI_FN_SIREN_HOLD_MS || ui->fn_fader_used)) {
-            ui->fn_siren_latched = true;
-            ui->siren_active = true;
-            ui->dsp.siren_gate = true;
+        if (sp1_seq_is_running(seq)) {
+            /* DS71 Pad Triggers: Function + T1..T4 selects waveform, retriggers LFO, and
+             * switches this Function hold into rhythmic pad-trigger mode. */
+            const uint16_t pad_pressed = (uint16_t)(pressed & SP1_BTN_TRACK_MASK);
+            if (pad_pressed != 0U) {
+                for (uint8_t t = 0U; t < SP1_SEQ_NUM_TRACKS; ++t) {
+                    if ((pad_pressed & SP1_BTN_BIT(k_track_buttons[t])) != 0U) {
+                        ui->dsp.siren_wave = t;
+                        ui->dsp.siren_retrig_seq++;
+                        ui->fn_siren_pad_mode = true;
+                        ui->fn_siren_latched = true;
+                        ui->fn_action_used = true;
+                        ui->siren_active = true;
+                        ui->dsp.siren_gate = true;
+                        set_meter_discrete(ui, t, 4U, SP1_UI_SIREN_CONFIRM_MS);
+                        break;
+                    }
+                }
+            }
+
+            /* Function + RWD: Toggle Sweep-to-Tune (Filter-only vs. Filter+Pitch) */
+            if ((pressed & SP1_BTN_BIT(SP1_BTN_RWD)) != 0U) {
+                ui->dsp.siren_sweep_to_tune = !ui->dsp.siren_sweep_to_tune;
+                ui->fn_action_used = true;
+                if (ui->dsp.siren_sweep_to_tune) {
+                    set_meter_unbalanced(ui, 1.0f, SP1_UI_SIREN_CONFIRM_MS);
+                } else {
+                    set_meter_bipolar(ui, 0.0f, SP1_UI_SIREN_CONFIRM_MS);
+                }
+            }
+
+            /* Function + FWD: Toggle LFO Tempo-Sync (Free Hz vs. Beat-Synced divisions) */
+            if ((pressed & SP1_BTN_BIT(SP1_BTN_FWD)) != 0U) {
+                ui->dsp.siren_lfo_sync = !ui->dsp.siren_lfo_sync;
+                ui->fn_action_used = true;
+                if (ui->dsp.siren_lfo_sync) {
+                    set_meter_unbalanced(ui, 1.0f, SP1_UI_SIREN_CONFIRM_MS);
+                } else {
+                    set_meter_bipolar(ui, 0.0f, SP1_UI_SIREN_CONFIRM_MS);
+                }
+            }
+
+            if (ui->fn_siren_pad_mode) {
+                const bool any_pad_down = ((down & SP1_BTN_TRACK_MASK) != 0U);
+                ui->siren_active = any_pad_down;
+                ui->dsp.siren_gate = any_pad_down;
+            } else if (ui->fn_held_ms >= SP1_UI_FN_SIREN_HOLD_MS || ui->fn_fader_used) {
+                ui->fn_siren_latched = true;
+                ui->siren_active = true;
+                ui->dsp.siren_gate = true;
+            }
         }
     }
 
@@ -523,6 +591,7 @@ void sp1_ui_mapper_update_ex(sp1_ui_mapper_t *ui,
             !play_held &&
             !ui->fn_siren_latched &&
             !ui->fn_fader_used &&
+            !ui->fn_action_used &&
             (ui->fn_held_ms < SP1_UI_FN_SIREN_HOLD_MS);
 
         if (ui->siren_active || ui->dsp.siren_gate) {
@@ -542,6 +611,8 @@ void sp1_ui_mapper_update_ex(sp1_ui_mapper_t *ui,
         ui->fn_held_ms = 0U;
         ui->fn_fader_used = false;
         ui->fn_siren_latched = false;
+        ui->fn_siren_pad_mode = false;
+        ui->fn_action_used = false;
     }
 
     /* 4. Track Button Transitions & Per-Mode Button Actions (T1..T4) */
@@ -704,9 +775,12 @@ void sp1_ui_mapper_update_ex(sp1_ui_mapper_t *ui,
                     continue;
                 }
                 ui->fn_fader_used = true;
-                ui->fn_siren_latched = true;
-                ui->siren_active = true;
-                ui->dsp.siren_gate = true;
+                ui->fn_action_used = true;
+                if (!ui->fn_siren_pad_mode) {
+                    ui->fn_siren_latched = true;
+                    ui->siren_active = true;
+                    ui->dsp.siren_gate = true;
+                }
 
                 switch (f) {
                 case 0U:
@@ -715,10 +789,18 @@ void sp1_ui_mapper_update_ex(sp1_ui_mapper_t *ui,
                     break;
                 case 1U:
                     ui->dsp.siren_lfo_rate = norm;
-                    set_meter_unbalanced(ui, norm, SP1_UI_PARAM_METER_FADER_MS);
+                    if (ui->dsp.siren_lfo_sync) {
+                        uint8_t slot = (uint8_t)(norm * 6.999f);
+                        if (slot > 6U) {
+                            slot = 6U;
+                        }
+                        set_meter_discrete(ui, slot, 7U, SP1_UI_PARAM_METER_FADER_MS);
+                    } else {
+                        set_meter_unbalanced(ui, norm, SP1_UI_PARAM_METER_FADER_MS);
+                    }
                     break;
                 case 2U: {
-                    ui->dsp.siren_lfo_shape = norm;
+                    ui->dsp.siren_sweep = norm;
                     float bi = 0.0f;
                     if (norm < SP1_UI_NUDGE_DEADZONE_LOW) {
                         bi = -((SP1_UI_NUDGE_DEADZONE_LOW - norm) * SP1_UI_NUDGE_INV_SPAN);

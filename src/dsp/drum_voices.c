@@ -796,21 +796,47 @@ static SP1_DSP_NOINLINE void render_siren_block(sp1_dub_siren_t *s,
     uint32_t lfo_phase = s->lfo_phase;
     const uint32_t lfo_inc = s->lfo_inc;
     const float base_hz = s->base_freq_hz;
-    const float depth = s->lfo_depth_oct;
-    const uint8_t lfo_mode = s->lfo_mode;
-    const float send_gain = s->delay_send * 0.72f;
+    const float depth = s->lfo_depth;
+    const uint8_t wave = s->wave;
+    const float decay_coeff = s->decay_coeff;
+    const float sweep_dir = s->sweep_dir;
+    const float sweep_rate = s->sweep_rate;
+    const bool sweep_to_tune = s->sweep_to_tune;
+    const float send_gain = s->delay_send * 0.55f;
     const bool has_send = (send_gain > 0.001f) && (out_send_l != NULL) && (out_send_r != NULL);
     float env = s->amp_env;
+    float duck_env = s->duck_env;
+    float sweep_env = s->sweep_env;
     float lfo_vis = s->last_lfo_vis;
     bool active = true;
+
+    /* Update 12 dB resonant Cytomic TPT LPF once per 2 ms block (zero inner-loop trig/div).
+     * While gated ON, F3 sets live cutoff; on release, sweep_env sweeps cutoff Down or Up. */
+    float eff_cutoff = s->base_cutoff_hz;
+    if (!s->gate && sweep_dir != 0.0f) {
+        if (sweep_dir < 0.0f) {
+            eff_cutoff = s->base_cutoff_hz * (1.0f + (sweep_dir * 0.85f * sweep_env));
+        } else {
+            eff_cutoff = s->base_cutoff_hz + (sweep_dir * sweep_env * (9500.0f - s->base_cutoff_hz));
+        }
+    }
+    if (eff_cutoff < 140.0f) {
+        eff_cutoff = 140.0f;
+    } else if (eff_cutoff > 9500.0f) {
+        eff_cutoff = 9500.0f;
+    }
+    sp1_svf_set_params(&s->lpf, eff_cutoff, 2.2f);
 
     for (uint32_t i = 0U; i < num_frames; ++i) {
         if (s->gate) {
             env += 0.0085f * (1.0f - env); /* ~2.5 ms smooth clickless attack */
+            sweep_env *= 0.992f;           /* Reset release sweep cleanly while held */
         } else {
-            env *= 0.9975f;                /* ~8.3 ms smooth release (< 1e-5 in < 100 ms) */
+            env *= decay_coeff;            /* Adjustable DS71 VCA decay tail */
+            sweep_env += sweep_rate * (1.0f - sweep_env);
             if (env < SP1_DSP_ENV_FLOOR) {
                 env = 0.0f;
+                sweep_env = 0.0f;
                 active = false;
                 break;
             }
@@ -818,29 +844,65 @@ static SP1_DSP_NOINLINE void render_siren_block(sp1_dub_siren_t *s,
 
         lfo_phase += lfo_inc;
         float mod_bi = 0.0f;
-        if (lfo_mode == 1U) {
-            /* Smooth wailing triangle LFO */
+        switch (wave) {
+        case SP1_SIREN_WAVE_TRIANGLE:
             mod_bi = sp1_triangle_osc(lfo_phase);
             lfo_vis = (mod_bi * 0.5f) + 0.5f;
-        } else if (lfo_mode == 2U) {
-            /* Classic Jamaican 2-tone square siren */
+            break;
+        case SP1_SIREN_WAVE_SQUARE: {
             const bool high_tone = ((lfo_phase & 0x80000000U) == 0U);
             mod_bi = high_tone ? 1.0f : -0.65f;
             lfo_vis = high_tone ? 1.0f : 0.0f;
-        } else {
+            break;
+        }
+        case SP1_SIREN_WAVE_SAW_DOWN: {
+            const float saw_u = (float)(lfo_phase >> 16U) * (1.0f / 65536.0f);
+            mod_bi = 1.0f - (2.0f * saw_u);
+            lfo_vis = 1.0f - saw_u;
+            break;
+        }
+        case SP1_SIREN_WAVE_SAW_UP: {
+            const float saw_u = (float)(lfo_phase >> 16U) * (1.0f / 65536.0f);
+            mod_bi = (2.0f * saw_u) - 1.0f;
+            lfo_vis = saw_u;
+            break;
+        }
+        default:
             lfo_vis = 0.5f;
+            break;
         }
 
-        /* Fast division-free pitch modulation around base_hz */
+        /* Fast division-free pitch modulation (LFO + optional DS71 Sweep-to-Tune on release) */
         float mod_mult = 1.0f + (mod_bi * depth);
         if (mod_mult < 0.35f) {
             mod_mult = 0.35f;
         }
+        if (sweep_to_tune && !s->gate && sweep_dir != 0.0f) {
+            float pitch_sweep = 1.0f + (sweep_dir * 0.65f * sweep_env);
+            if (pitch_sweep < 0.30f) {
+                pitch_sweep = 0.30f;
+            } else if (pitch_sweep > 2.20f) {
+                pitch_sweep = 2.20f;
+            }
+            mod_mult *= pitch_sweep;
+        }
         osc_phase += sp1_hz_to_phase_inc(base_hz * mod_mult);
 
+        /* Analog-warm square-core VCO -> 12 dB resonant LPF -> VCA + subtle Kick duck */
         const float sine_core = sp1_sine_lut(osc_phase);
-        const float sq_core = ((osc_phase & 0x80000000U) != 0U) ? -0.55f : 0.55f;
-        const float sig = sp1_soft_clip((sine_core * 0.65f) + (sq_core * 0.65f)) * env * 0.36f;
+        const float sq_core = ((osc_phase & 0x80000000U) != 0U) ? -0.60f : 0.60f;
+        const float vco_raw = sp1_soft_clip((sq_core * 0.72f) + (sine_core * 0.45f));
+
+        float lpf_out = 0.0f;
+        sp1_svf_process(&s->lpf, vco_raw, &lpf_out, NULL, NULL);
+
+        const float duck_gain = 1.0f - (duck_env * 0.45f); /* Up to ~-5.2 dB subtle kick duck */
+        duck_env *= 0.99977f;                              /* ~90 ms exponential recovery */
+        if (duck_env < SP1_DSP_ENV_FLOOR) {
+            duck_env = 0.0f;
+        }
+
+        const float sig = sp1_soft_clip(lpf_out) * env * duck_gain * 0.14f;
 
         out_main_l[i] += sig;
         out_main_r[i] += sig;
@@ -854,6 +916,8 @@ static SP1_DSP_NOINLINE void render_siren_block(sp1_dub_siren_t *s,
     s->osc_phase = osc_phase;
     s->lfo_phase = lfo_phase;
     s->amp_env = env;
+    s->duck_env = duck_env;
+    s->sweep_env = sweep_env;
     s->last_lfo_vis = lfo_vis;
     s->active = s->gate || active;
 }
@@ -919,7 +983,21 @@ void sp1_drum_voices_init(sp1_drum_synth_t *synth) {
         synth->strips[t].tone_mode = 0U; /* Bypassed inside [0.45..0.55] */
     }
 
-    sp1_drum_voices_set_siren(synth, false, 0.42f, 0.35f, 0.78f, 0.65f);
+    sp1_svf_reset(&synth->siren.lpf);
+    const sp1_siren_config_t default_siren = {
+        .gate = false,
+        .wave = SP1_SIREN_WAVE_TRIANGLE,
+        .retrig_seq = 0U,
+        .sweep_to_tune = true,
+        .lfo_sync = false,
+        .pad = { 0U, 0U, 0U },
+        .tune = 0.42f,
+        .lfo_rate = 0.35f,
+        .sweep = 0.32f,
+        .decay_throw = 0.55f,
+        .bpm_x100 = 12000U
+    };
+    sp1_drum_voices_set_siren_ex(synth, &default_siren);
 }
 
 void sp1_drum_voices_set_kick_params(sp1_drum_synth_t *synth,
@@ -1085,6 +1163,84 @@ void sp1_drum_voices_set_track_mix(sp1_drum_synth_t *synth,
     }
 }
 
+void sp1_drum_voices_set_siren_ex(sp1_drum_synth_t *synth,
+                                  const sp1_siren_config_t *cfg) {
+    if (synth == NULL || cfg == NULL) {
+        return;
+    }
+
+    static const float k_wave_depth[SP1_SIREN_WAVE_COUNT] = {
+        0.55f, /* T1: Smooth Triangle Wail */
+        0.48f, /* T2: 2-Tone Square Alarm */
+        0.62f, /* T3: Falling Saw (Laser Drop) */
+        0.62f  /* T4: Rising Saw (Alarm Climb) */
+    };
+    static const float k_sync_mults[7] = {
+        0.5f,       /* 1/2 note */
+        1.0f,       /* 1/4 note */
+        1.3333333f, /* dotted 1/8 */
+        2.0f,       /* 1/8 note */
+        4.0f,       /* 1/16 note */
+        6.0f,       /* 1/16T triplet */
+        8.0f        /* 1/32 note */
+    };
+
+    sp1_dub_siren_t *sr = &synth->siren;
+    const bool retrig = (cfg->retrig_seq != sr->last_retrig_seq);
+    const bool rising_gate = cfg->gate && !sr->gate;
+    if (retrig || (rising_gate && !sr->active)) {
+        sr->lfo_phase = 0U;
+        sr->sweep_env = 0.0f;
+        sr->last_retrig_seq = cfg->retrig_seq;
+    } else if (rising_gate) {
+        sr->sweep_env = 0.0f;
+    }
+
+    sr->gate = cfg->gate;
+    if (cfg->gate) {
+        sr->active = true;
+    }
+
+    const uint8_t wave = (cfg->wave < SP1_SIREN_WAVE_COUNT) ? cfg->wave : 0U;
+    sr->wave = wave;
+    sr->lfo_depth = k_wave_depth[wave];
+    sr->sweep_to_tune = cfg->sweep_to_tune;
+
+    const float p = clamp01(cfg->tune);
+    sr->base_freq_hz = 65.0f + (p * p * 3135.0f); /* 65 Hz .. 3,200 Hz */
+
+    const float r = clamp01(cfg->lfo_rate);
+    float rate_hz = 0.40f + (r * r * 17.60f); /* Free: 0.4 Hz .. 18.0 Hz */
+    if (cfg->lfo_sync) {
+        const uint32_t bpm_clamped =
+            (cfg->bpm_x100 >= 4000U && cfg->bpm_x100 <= 30000U) ? cfg->bpm_x100 : 12000U;
+        const float beat_hz = (float)bpm_clamped * (0.01f / 60.0f);
+        uint32_t div_idx = (uint32_t)(r * 6.999f);
+        if (div_idx > 6U) {
+            div_idx = 6U;
+        }
+        rate_hz = beat_hz * k_sync_mults[div_idx];
+    }
+    sr->lfo_inc = sp1_hz_to_phase_inc(rate_hz);
+
+    const float sw = clamp01(cfg->sweep);
+    sr->base_cutoff_hz = 380.0f + (sw * sw * 6800.0f); /* 380 Hz .. 7,180 Hz live cutoff */
+    if (sw >= 0.42f && sw <= 0.58f) {
+        sr->sweep_dir = 0.0f;
+    } else if (sw < 0.42f) {
+        sr->sweep_dir = -((0.42f - sw) * (1.0f / 0.42f));
+    } else {
+        sr->sweep_dir = (sw - 0.58f) * (1.0f / 0.42f);
+    }
+
+    const float dt = clamp01(cfg->decay_throw);
+    const float one_minus_dt = 1.0f - dt;
+    const float decay_step = 0.000065f + (one_minus_dt * one_minus_dt * 0.002435f);
+    sr->decay_coeff = 1.0f - decay_step;
+    sr->sweep_rate = decay_step * 2.2f;
+    sr->delay_send = dt;
+}
+
 void sp1_drum_voices_set_siren(sp1_drum_synth_t *synth,
                                bool gate,
                                float pitch_0_to_1,
@@ -1094,39 +1250,33 @@ void sp1_drum_voices_set_siren(sp1_drum_synth_t *synth,
     if (synth == NULL) {
         return;
     }
-    sp1_dub_siren_t *sr = &synth->siren;
-    if (gate && !sr->gate && !sr->active) {
-        sr->lfo_phase = 0U;
-    }
-    sr->gate = gate;
-    if (gate) {
-        sr->active = true;
-    }
-
-    const float p = clamp01(pitch_0_to_1);
-    sr->base_freq_hz = 140.0f + (p * p * 1260.0f); /* 140 Hz .. 1,400 Hz */
-
-    const float r = clamp01(lfo_rate_0_to_1);
-    const float rate_hz = 0.40f + (r * r * 17.60f); /* 0.4 Hz .. 18.0 Hz */
-    sr->lfo_inc = sp1_hz_to_phase_inc(rate_hz);
-
     const float sh = clamp01(lfo_shape_0_to_1);
-    if (sh >= 0.42f && sh <= 0.58f) {
-        sr->lfo_mode = 0U;
-        sr->lfo_depth_oct = 0.0f;
-    } else if (sh < 0.42f) {
-        sr->lfo_mode = 1U;
-        sr->lfo_depth_oct = ((0.42f - sh) * (1.0f / 0.42f)) * 0.65f;
-    } else {
-        sr->lfo_mode = 2U;
-        sr->lfo_depth_oct = ((sh - 0.58f) * (1.0f / 0.42f)) * 0.55f;
+    uint8_t wave = SP1_SIREN_WAVE_TRIANGLE;
+    if (sh > 0.58f) {
+        wave = SP1_SIREN_WAVE_SQUARE;
     }
-
-    sr->delay_send = clamp01(delay_send_0_to_1);
+    const sp1_siren_config_t cfg = {
+        .gate = gate,
+        .wave = wave,
+        .retrig_seq = synth->siren.last_retrig_seq,
+        .sweep_to_tune = false,
+        .lfo_sync = false,
+        .pad = { 0U, 0U, 0U },
+        .tune = pitch_0_to_1,
+        .lfo_rate = lfo_rate_0_to_1,
+        .sweep = 0.50f,
+        .decay_throw = delay_send_0_to_1,
+        .bpm_x100 = 12000U
+    };
+    sp1_drum_voices_set_siren_ex(synth, &cfg);
 }
 
 float sp1_drum_voices_get_siren_lfo_level(const sp1_drum_synth_t *synth) {
     return (synth != NULL) ? synth->siren.last_lfo_vis : 0.5f;
+}
+
+bool sp1_drum_voices_is_siren_active(const sp1_drum_synth_t *synth) {
+    return (synth != NULL) ? (synth->siren.gate || synth->siren.active) : false;
 }
 
 void sp1_drum_voices_trigger(sp1_drum_synth_t *synth,
@@ -1151,6 +1301,12 @@ void sp1_drum_voices_trigger(sp1_drum_synth_t *synth,
         k->pitch_span_hz = k->pitch_span_base_hz + (accent ? 20.0f : 0.0f);
         k->velocity_gain = gain * 0.72f;
         k->active = true;
+
+        /* Subtle Kick side-chain ducking on the Dub Siren (~-5 dB, ~90 ms recovery) */
+        const float duck_target = clamp01(vel_norm * (accent ? 1.0f : 0.85f));
+        if (duck_target > synth->siren.duck_env) {
+            synth->siren.duck_env = duck_target;
+        }
         break;
     }
     case 1U: { /* Track 2: Snare / Rimshot */
