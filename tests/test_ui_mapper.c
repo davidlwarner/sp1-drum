@@ -167,6 +167,9 @@ static void test_mode_cycling_toast_volume_hud_and_battery_side_leds(void) {
     TEST_ASSERT_EQ_INT(SP1_UI_MODE_PERF, sp1_ui_mapper_get_mode(&ui));
     TEST_ASSERT(sp1_ui_mapper_is_fx_mode(&ui));
     press_and_release(&ui, &seq, SP1_BTN_FN);
+    TEST_ASSERT_EQ_INT(SP1_UI_MODE_ACID, sp1_ui_mapper_get_mode(&ui));
+    TEST_ASSERT(!sp1_ui_mapper_is_fx_mode(&ui));
+    press_and_release(&ui, &seq, SP1_BTN_FN);
     TEST_ASSERT_EQ_INT(SP1_UI_MODE_PATTERN, sp1_ui_mapper_get_mode(&ui));
     TEST_ASSERT(!sp1_ui_mapper_is_fx_mode(&ui));
 

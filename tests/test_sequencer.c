@@ -64,7 +64,8 @@ static void test_straight_grid_and_gm_drum_midi_notes(void) {
         }
     }
 
-    /* Verify outbound GM drum MIDI Note-On (0x90) / Note-Off (0x80) for notes 36, 38, 42, 45 */
+    /* Verify outbound GM drum MIDI Note-On (0x90) / Note-Off (0x80) for notes 36, 38, 42
+     * on Channel 1, and Track 4 melodic 303 Bass Note-On (0x91) / Note-Off (0x81) on Channel 2. */
     sp1_hal_host_stats_t stats;
     sp1_hal_host_get_stats(&stats);
     TEST_ASSERT_EQ_U32(32U, stats.midi_tx_note_on_count);
@@ -73,16 +74,18 @@ static void test_straight_grid_and_gm_drum_midi_notes(void) {
 
     FILE *fp = fopen(csv_path, "rb");
     TEST_ASSERT(fp != NULL);
-    uint32_t note_on_gm[4] = { 0U, 0U, 0U, 0U };
-    uint32_t note_off_gm[4] = { 0U, 0U, 0U, 0U };
+    uint32_t note_on_gm[3] = { 0U, 0U, 0U };
+    uint32_t note_off_gm[3] = { 0U, 0U, 0U };
+    uint32_t note_on_bass_ch2 = 0U;
+    uint32_t note_off_bass_ch2 = 0U;
     char line[128];
     while (fgets(line, (int)sizeof(line), fp) != NULL) {
         unsigned ts = 0U, st = 0U, d1 = 0U, d2 = 0U;
         unsigned long long sf = 0ULL;
         char type[32];
         if (sscanf(line, "%u,%llu,0x%X,%u,%u,%31s", &ts, &sf, &st, &d1, &d2, type) == 6) {
-            const uint8_t gm[4] = { 36U, 38U, 42U, 45U };
-            for (uint32_t k = 0U; k < 4U; ++k) {
+            const uint8_t gm[3] = { 36U, 38U, 42U };
+            for (uint32_t k = 0U; k < 3U; ++k) {
                 if (d1 == gm[k]) {
                     if (st == SP1_MIDI_STATUS_NOTE_ON) {
                         note_on_gm[k]++;
@@ -91,15 +94,24 @@ static void test_straight_grid_and_gm_drum_midi_notes(void) {
                     }
                 }
             }
+            if (st == (SP1_MIDI_STATUS_NOTE_ON | SP1_SEQ_BASS_MIDI_CHANNEL) &&
+                d1 >= SP1_BASS_NOTE_MIN && d1 <= SP1_BASS_NOTE_MAX) {
+                note_on_bass_ch2++;
+            } else if (st == (SP1_MIDI_STATUS_NOTE_OFF | SP1_SEQ_BASS_MIDI_CHANNEL) &&
+                       d1 >= SP1_BASS_NOTE_MIN && d1 <= SP1_BASS_NOTE_MAX) {
+                note_off_bass_ch2++;
+            }
         }
     }
     fclose(fp);
     (void)remove(csv_path);
 
-    for (uint32_t k = 0U; k < 4U; ++k) {
+    for (uint32_t k = 0U; k < 3U; ++k) {
         TEST_ASSERT_EQ_U32(8U, note_on_gm[k]);
         TEST_ASSERT_EQ_U32(8U, note_off_gm[k]);
     }
+    TEST_ASSERT_EQ_U32(8U, note_on_bass_ch2);
+    TEST_ASSERT_EQ_U32(8U, note_off_bass_ch2);
 }
 
 static void test_dilla_negative_and_positive_nudge_stacked_with_swing(void) {

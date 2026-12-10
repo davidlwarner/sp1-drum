@@ -18,6 +18,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "core/bass303_seq.h"
 #include "core/clock_sync.h"
 #include "core/euclid.h"
 
@@ -26,6 +27,7 @@ extern "C" {
 #endif
 
 #define SP1_SEQ_NUM_TRACKS              4U
+#define SP1_SEQ_TRACK_BASS              3U       /* Track 4 is the dedicated 303 acid bass voice */
 #define SP1_SEQ_LOOKAHEAD_CAP           8U       /* Static 8-event lookahead ring per track */
 #define SP1_SEQ_MAX_BLOCK_TRIGGERS      32U
 
@@ -37,11 +39,13 @@ extern "C" {
 #define SP1_SEQ_SWING_MAX               0.66f    /* 66% triplet swing feel */
 #define SP1_SEQ_SWING_DEFAULT           0.50f
 
-/* Default GM drum MIDI notes emitted on 0x90/0x80 (Channel 0 by default) */
+/* Default GM drum MIDI notes emitted on 0x90/0x80 (Channel 1 = 0 by default).
+ * Track 4 (303 Bass) emits melodic MIDI notes on Channel 2 (1 by default). */
 #define SP1_SEQ_GM_NOTE_KICK            36U
 #define SP1_SEQ_GM_NOTE_SNARE           38U
 #define SP1_SEQ_GM_NOTE_HAT             42U
 #define SP1_SEQ_GM_NOTE_PERC            45U
+#define SP1_SEQ_BASS_MIDI_CHANNEL       1U       /* 0-indexed Channel 2 (0x91/0x81) */
 
 #define SP1_SEQ_VEL_ACCENT              120U
 #define SP1_SEQ_VEL_NORMAL              96U
@@ -54,14 +58,17 @@ typedef enum {
     SP1_TRACK_SPEED_2X   = 3    /* 2.00x: 1/32-note steps (3 PPQN ticks/step, fast rolls) */
 } sp1_track_speed_t;
 
-/* Sample-accurate internal trigger event handed to Milestone 3 DSP / host simulator. */
+/* Sample-accurate internal trigger event handed to DSP / host simulator. */
 typedef struct {
     uint64_t sample_frame;      /* Absolute 48 kHz sample frame */
     uint32_t block_offset;      /* Intra-block sample offset [0..num_frames-1] */
+    uint32_t gate_frames;       /* Note gate duration in frames (used by Track 4 303 bass) */
     uint8_t track;              /* Track index [0..3] */
     uint8_t step_index;         /* Track local Euclidean step index [0..n-1] */
     uint8_t velocity;           /* Trigger velocity [1..127] */
-    bool accent;                /* True on track downbeat accent */
+    uint8_t midi_note;          /* Melodic MIDI note for Track 4 (or GM drum note for Tracks 0..2) */
+    bool accent;                /* True on accented step */
+    bool slide;                 /* True on Track 4 303 legato slide step */
 } sp1_seq_trigger_event_t;
 
 /* Internal lookahead ring slot. Static RAM: 16 bytes/entry (128 B/track, 512 B total). */
@@ -100,16 +107,18 @@ typedef struct {
     uint32_t dropped_events;
 } sp1_seq_track_t;
 
-/* Complete 4-track Euclidean sequencer + embedded 24 PPQN clock.
- * Static RAM: ~808 bytes total (zero dynamic alloc). */
+/* Complete 4-track Euclidean sequencer + 303 Acid Bass engine + embedded 24 PPQN clock.
+ * Static RAM: ~980 bytes total (zero dynamic alloc). */
 typedef struct {
     sp1_clock_sync_t clock;
     sp1_seq_track_t tracks[SP1_SEQ_NUM_TRACKS];
+    sp1_bass303_seq_t bass303;
 
     float swing_ratio;          /* Global swing [0.50f..0.66f] */
     float swing_offset_scale;   /* Precomputed 2.0f * (swing_ratio - 0.50f) in [0.0f..0.32f] */
 
-    uint8_t midi_channel;       /* Outbound MIDI channel [0..15], default 0 (0x90/0x80) */
+    uint8_t midi_channel;       /* Outbound drum MIDI channel [0..15], default 0 (Ch 1) */
+    uint8_t bass_midi_channel;  /* Outbound Track 4 303 MIDI channel [0..15], default 1 (Ch 2) */
     uint8_t sub_tick;           /* Tick offset within current 32nd-note slot [0..2] */
     bool has_scheduled_steps;
     bool armed_for_start;
@@ -122,7 +131,8 @@ typedef struct {
 
 /**
  * Initialize the 4-track Euclidean sequencer with default musical patterns,
- * 120.00 BPM internal master clock, 50% straight swing, 0 ms nudge, and GM notes 36/38/42/45.
+ * 120.00 BPM internal master clock, 50% straight swing, 0 ms nudge, GM notes 36/38/42
+ * on Channel 1, and Track 4 303 acid bass sequencer on Channel 2.
  */
 void sp1_seq_init(sp1_sequencer_t *seq);
 
@@ -144,6 +154,7 @@ void sp1_seq_set_swing(sp1_sequencer_t *seq, float swing_ratio);
 float sp1_seq_get_swing(const sp1_sequencer_t *seq);
 
 void sp1_seq_set_midi_channel(sp1_sequencer_t *seq, uint8_t channel_0_to_15);
+void sp1_seq_set_bass_midi_channel(sp1_sequencer_t *seq, uint8_t channel_0_to_15);
 
 /**
  * Per-track pattern, clock speed, probability, mute, audition, MIDI note, and Dilla micro-timing.
@@ -175,6 +186,23 @@ bool sp1_seq_is_track_muted(const sp1_sequencer_t *seq, uint8_t track);
 
 void sp1_seq_set_track_midi_note(sp1_sequencer_t *seq, uint8_t track, uint8_t note);
 const sp1_euclid_pattern_t *sp1_seq_get_track_pattern(const sp1_sequencer_t *seq, uint8_t track);
+
+/**
+ * Track 4 303 Acid Bass Sequencer controls (Root, Scale, Mutate, Regenerate, DNA).
+ */
+sp1_bass303_seq_t *sp1_seq_bass(sp1_sequencer_t *seq);
+const sp1_bass303_seq_t *sp1_seq_bass_const(const sp1_sequencer_t *seq);
+void sp1_seq_bass_load_kit_preset(sp1_sequencer_t *seq, uint8_t kit_idx);
+void sp1_seq_bass_mutate(sp1_sequencer_t *seq);
+void sp1_seq_bass_regenerate(sp1_sequencer_t *seq);
+void sp1_seq_bass_set_root(sp1_sequencer_t *seq, uint8_t midi_root);
+void sp1_seq_bass_transpose(sp1_sequencer_t *seq, int8_t semitones);
+uint8_t sp1_seq_bass_get_root(const sp1_sequencer_t *seq);
+void sp1_seq_bass_set_scale(sp1_sequencer_t *seq, uint8_t scale_idx);
+uint8_t sp1_seq_bass_get_scale(const sp1_sequencer_t *seq);
+void sp1_seq_bass_set_octave_spread(sp1_sequencer_t *seq, float spread_0_to_1);
+void sp1_seq_bass_set_density(sp1_sequencer_t *seq, float density_0_to_1);
+void sp1_seq_bass_set_gate_len(sp1_sequencer_t *seq, float gate_0_to_1);
 
 /**
  * Access embedded 24 PPQN clock engine (for mode/tick inspection or passthrough registration).

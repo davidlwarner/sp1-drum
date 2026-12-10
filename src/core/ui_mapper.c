@@ -21,26 +21,33 @@ static const float k_ui_kit_presets[SP1_UI_NUM_KITS][SP1_SEQ_NUM_TRACKS][SP1_UI_
         { 0.50f, 0.45f, 0.50f, 0.35f },
         { 0.50f, 0.65f, 0.65f, 0.50f },
         { 0.50f, 0.20f, 0.50f, 0.50f },
-        { 0.50f, 0.45f, 0.45f, 0.45f },
+        { 0.36f, 0.62f, 0.65f, 0.42f }, /* Kit 0: Classic Acid 303 */
     },
     {
         { 0.64f, 0.22f, 0.35f, 0.18f },
         { 0.52f, 0.08f, 0.15f, 0.35f },
         { 0.66f, 0.08f, 0.65f, 0.30f },
-        { 0.38f, 0.12f, 0.28f, 0.12f },
+        { 0.28f, 0.35f, 0.45f, 0.32f }, /* Kit 1: Tight Sub Acid */
     },
     {
         { 0.34f, 0.72f, 0.88f, 0.88f },
         { 0.72f, 0.82f, 0.75f, 0.84f },
         { 0.22f, 0.55f, 0.32f, 0.15f },
-        { 0.68f, 0.88f, 0.68f, 0.92f },
+        { 0.48f, 0.86f, 0.85f, 0.55f }, /* Kit 2: Squelchy Industrial 303 */
     },
     {
         { 0.20f, 0.84f, 0.28f, 0.45f },
         { 0.38f, 0.55f, 0.80f, 0.26f },
         { 0.56f, 0.72f, 0.68f, 0.78f },
-        { 0.76f, 0.28f, 0.86f, 0.42f },
+        { 0.24f, 0.42f, 0.38f, 0.68f }, /* Kit 3: Deep Square Dub Bass */
     },
+};
+
+static const float k_ui_bass_kit_extra[SP1_UI_NUM_KITS][3] = {
+    { 0.00f, 0.65f, 0.35f },
+    { 0.35f, 0.45f, 0.20f },
+    { 0.15f, 0.90f, 0.75f },
+    { 0.90f, 0.40f, 0.28f },
 };
 
 static inline float clamp01(float x) {
@@ -76,7 +83,7 @@ static void sync_legacy_voice_mirrors(sp1_ui_dsp_params_t *dsp) {
     dsp->kick_drive  = dsp->voice_params[0][3];
     dsp->snare_morph = dsp->voice_params[1][1];
     dsp->hat_decay   = dsp->voice_params[2][1];
-    dsp->perc_timbre = dsp->voice_params[3][3];
+    dsp->perc_timbre = dsp->voice_params[3][0]; /* Mirrors 303 Cutoff macro */
 }
 
 static void apply_kit_to_dsp(sp1_ui_dsp_params_t *dsp, uint8_t kit_idx) {
@@ -87,6 +94,9 @@ static void apply_kit_to_dsp(sp1_ui_dsp_params_t *dsp, uint8_t kit_idx) {
             dsp->voice_params[t][p] = k_ui_kit_presets[k][t][p];
         }
     }
+    dsp->bass_wave_blend = k_ui_bass_kit_extra[k][0];
+    dsp->bass_accent_amt = k_ui_bass_kit_extra[k][1];
+    dsp->bass_drive      = k_ui_bass_kit_extra[k][2];
     sync_legacy_voice_mirrors(dsp);
     dsp->kit_change_seq++;
 }
@@ -328,7 +338,7 @@ void sp1_ui_mapper_init(sp1_ui_mapper_t *ui) {
     apply_kit_to_dsp(&ui->dsp, 0U);
     ui->dsp.kit_change_seq = 0U;
 
-    static const float k_init_sends[SP1_SEQ_NUM_TRACKS] = { 0.0f, 0.55f, 0.0f, 0.60f };
+    static const float k_init_sends[SP1_SEQ_NUM_TRACKS] = { 0.0f, 0.55f, 0.0f, 0.25f };
     for (uint8_t t = 0U; t < SP1_SEQ_NUM_TRACKS; ++t) {
         ui->dsp.track_level[t] = 0.87f;
         ui->dsp.track_pan[t] = 0.50f;
@@ -601,8 +611,11 @@ void sp1_ui_mapper_update_ex(sp1_ui_mapper_t *ui,
         }
 
         if (is_short_tap) {
+            const uint8_t next_idx = (uint8_t)ui->mode + 1U;
             const sp1_ui_mode_t next_mode =
-                (sp1_ui_mode_t)(((uint8_t)ui->mode + 1U) & 3U);
+                (next_idx < (uint8_t)SP1_UI_MODE_COUNT)
+                    ? (sp1_ui_mode_t)next_idx
+                    : SP1_UI_MODE_PATTERN;
             sp1_ui_mapper_set_mode(ui, seq, snap, next_mode);
         } else {
             latch_faders(ui, snap);
@@ -619,7 +632,7 @@ void sp1_ui_mapper_update_ex(sp1_ui_mapper_t *ui,
     const int8_t held_track = (!play_held && !fn_held) ? resolve_held_track(down) : -1;
 
     if (held_track != ui->prev_held_track) {
-        /* Re-latch all 4 faders on T1..T4 press/release in Modes 1..3 so T_x + F1..F4
+        /* Re-latch all 4 faders on T1..T4 press/release in Modes 1..3 & 5 so T_x + F1..F4
          * never clobbers unshifted parameters. In Mode 4 (Performance), keep faders live
          * so F1..F4 sweep FX smoothly over momentary T1..T4 stutters! */
         if (ui->mode != SP1_UI_MODE_PERF) {
@@ -642,6 +655,34 @@ void sp1_ui_mapper_update_ex(sp1_ui_mapper_t *ui,
                 /* Pattern & Track Modes: toggle track mute on release when no fader moved */
                 if ((released & t_bit) != 0U && (ui->btn_consumed_mask & t_bit) == 0U) {
                     sp1_seq_toggle_track_mute(seq, t);
+                }
+            } else if (ui->mode == SP1_UI_MODE_ACID) {
+                /* Acid Mode (Mode 5): tap T1..T4 on release when no fader chord moved */
+                if ((released & t_bit) != 0U && (ui->btn_consumed_mask & t_bit) == 0U) {
+                    ui->focused_track = SP1_SEQ_TRACK_BASS;
+                    switch (t) {
+                    case 0U: /* T1: Mutate 1-2 steps */
+                        sp1_seq_bass_mutate(seq);
+                        set_meter_discrete(ui, 0U, 4U, SP1_UI_SIREN_CONFIRM_MS);
+                        break;
+                    case 1U: /* T2: Regenerate new random acid line */
+                        sp1_seq_bass_regenerate(seq);
+                        set_meter_unbalanced(ui, 1.0f, SP1_UI_SIREN_CONFIRM_MS);
+                        break;
+                    case 2U: /* T3: Toggle Saw (0.0) <-> Square (1.0) */
+                        ui->dsp.bass_wave_blend = (ui->dsp.bass_wave_blend < 0.5f) ? 1.0f : 0.0f;
+                        set_meter_discrete(
+                            ui,
+                            (ui->dsp.bass_wave_blend >= 0.5f) ? 3U : 0U,
+                            4U,
+                            SP1_UI_PARAM_METER_ROCKER_MS);
+                        break;
+                    case 3U: /* T4: Toggle Track 4 (303 Bass) Mute */
+                        sp1_seq_toggle_track_mute(seq, SP1_SEQ_TRACK_BASS);
+                        break;
+                    default:
+                        break;
+                    }
                 }
             }
         }
@@ -725,6 +766,7 @@ void sp1_ui_mapper_update_ex(sp1_ui_mapper_t *ui,
                     rwd_press ? (uint8_t)((cur_k + SP1_UI_NUM_KITS - 1U) & 3U)
                               : (uint8_t)((cur_k + 1U) & 3U);
                 apply_kit_to_dsp(&ui->dsp, next_k);
+                sp1_seq_bass_load_kit_preset(seq, next_k);
                 latch_faders(ui, snap);
                 set_meter_discrete(ui, next_k, SP1_UI_NUM_KITS, SP1_UI_PARAM_METER_ROCKER_MS);
             }
@@ -737,6 +779,20 @@ void sp1_ui_mapper_update_ex(sp1_ui_mapper_t *ui,
                 sp1_seq_set_tempo_bend(seq, 1);
             } else {
                 sp1_seq_set_tempo_bend(seq, 0);
+            }
+            break;
+
+        case SP1_UI_MODE_ACID:
+            sp1_seq_set_tempo_bend(seq, 0);
+            if (rwd_press) {
+                sp1_seq_bass_transpose(seq, -1);
+                set_meter_base2(ui, (uint32_t)(sp1_seq_bass_get_root(seq) - SP1_BASS_ROOT_MIN),
+                                SP1_UI_PARAM_METER_ROCKER_MS);
+            }
+            if (fwd_press) {
+                sp1_seq_bass_transpose(seq, 1);
+                set_meter_base2(ui, (uint32_t)(sp1_seq_bass_get_root(seq) - SP1_BASS_ROOT_MIN),
+                                SP1_UI_PARAM_METER_ROCKER_MS);
             }
             break;
 
@@ -920,7 +976,7 @@ void sp1_ui_mapper_update_ex(sp1_ui_mapper_t *ui,
                     ui->focused_track = t;
                     ui->dsp.voice_params[t][f] = norm;
                     sync_legacy_voice_mirrors(&ui->dsp);
-                    if (f == 0U) {
+                    if (f == 0U && t != SP1_SEQ_TRACK_BASS) {
                         set_meter_bipolar(ui, sp1_ui_fader_norm_to_bipolar(norm),
                                           SP1_UI_PARAM_METER_FADER_MS);
                     } else {
@@ -928,7 +984,7 @@ void sp1_ui_mapper_update_ex(sp1_ui_mapper_t *ui,
                     }
                 } else {
                     /* Unshifted F1–F4: Voice 1–4 Signature Character Morph
-                     * (preserves custom Pitch [0] and Filter/Sweep edits!) */
+                     * (preserves custom Pitch [0] and Filter/Sweep edits on drums!) */
                     ui->focused_track = f;
                     switch (f) {
                     case 0U: /* Kick Decay + Drive */
@@ -942,8 +998,8 @@ void sp1_ui_mapper_update_ex(sp1_ui_mapper_t *ui,
                     case 2U: /* Closed <-> Open Hat Decay */
                         ui->dsp.voice_params[2][1] = norm;
                         break;
-                    case 3U: /* FM Perc Index & Wavefold */
-                        ui->dsp.voice_params[3][3] = norm;
+                    case 3U: /* Track 4 303 Bass Cutoff macro (mirrors Mode 5 F1) */
+                        ui->dsp.voice_params[3][0] = norm;
                         break;
                     default:
                         break;
@@ -986,6 +1042,71 @@ void sp1_ui_mapper_update_ex(sp1_ui_mapper_t *ui,
                     break;
                 default:
                     break;
+                }
+                break;
+            }
+
+            case SP1_UI_MODE_ACID: {
+                ui->focused_track = SP1_SEQ_TRACK_BASS;
+                if (held_track == 0) {
+                    /* Hold T1 + F1..F4: 303 Pattern DNA (Root, Scale, Octave Spread, Density) */
+                    switch (f) {
+                    case 0U: { /* F1: Root Note C1..B1 (12 semitones) */
+                        uint8_t semi = (uint8_t)(norm * 11.0f + 0.5f);
+                        if (semi > 11U) {
+                            semi = 11U;
+                        }
+                        sp1_seq_bass_set_root(seq, (uint8_t)(SP1_BASS_ROOT_MIN + semi));
+                        set_meter_base2(ui, (uint32_t)semi, SP1_UI_PARAM_METER_FADER_MS);
+                        break;
+                    }
+                    case 1U: { /* F2: Scale Select (6 curated scales) */
+                        uint8_t sc = (uint8_t)(norm * (float)(SP1_BASS_NUM_SCALES - 1U) + 0.5f);
+                        if (sc >= SP1_BASS_NUM_SCALES) {
+                            sc = (uint8_t)(SP1_BASS_NUM_SCALES - 1U);
+                        }
+                        sp1_seq_bass_set_scale(seq, sc);
+                        set_meter_discrete(ui, sc, SP1_BASS_NUM_SCALES, SP1_UI_PARAM_METER_FADER_MS);
+                        break;
+                    }
+                    case 2U: /* F3: Octave Spread */
+                        sp1_seq_bass_set_octave_spread(seq, norm);
+                        set_meter_unbalanced(ui, norm, SP1_UI_PARAM_METER_FADER_MS);
+                        break;
+                    case 3U: /* F4: Accent & Slide Density */
+                        sp1_seq_bass_set_density(seq, norm);
+                        set_meter_unbalanced(ui, norm, SP1_UI_PARAM_METER_FADER_MS);
+                        break;
+                    default:
+                        break;
+                    }
+                } else if (held_track == 1) {
+                    /* Hold T2 + F1..F4: 303 Acid Tone (Wave Blend, Accent Amt, Drive, Gate Len) */
+                    switch (f) {
+                    case 0U: /* F1: Wave Blend (0.0 Saw .. 1.0 Square) */
+                        ui->dsp.bass_wave_blend = norm;
+                        set_meter_unbalanced(ui, norm, SP1_UI_PARAM_METER_FADER_MS);
+                        break;
+                    case 1U: /* F2: Accent Depth */
+                        ui->dsp.bass_accent_amt = norm;
+                        set_meter_unbalanced(ui, norm, SP1_UI_PARAM_METER_FADER_MS);
+                        break;
+                    case 2U: /* F3: Pre-Filter Overdrive */
+                        ui->dsp.bass_drive = norm;
+                        set_meter_unbalanced(ui, norm, SP1_UI_PARAM_METER_FADER_MS);
+                        break;
+                    case 3U: /* F4: Note Gate Length */
+                        sp1_seq_bass_set_gate_len(seq, norm);
+                        set_meter_unbalanced(ui, norm, SP1_UI_PARAM_METER_FADER_MS);
+                        break;
+                    default:
+                        break;
+                    }
+                } else if (held_track < 0) {
+                    /* Unshifted F1–F4: Live 303 Jamming (Cutoff, Resonance, Env Mod, Decay) */
+                    ui->dsp.voice_params[SP1_SEQ_TRACK_BASS][f] = norm;
+                    sync_legacy_voice_mirrors(&ui->dsp);
+                    set_meter_unbalanced(ui, norm, SP1_UI_PARAM_METER_FADER_MS);
                 }
                 break;
             }
@@ -1039,11 +1160,22 @@ static void dec_timer_u32(uint32_t *timer, uint32_t dt_ms) {
     }
 }
 
+static void render_mode_side_indicator(sp1_ui_mode_t mode,
+                                       uint8_t brightness,
+                                       uint8_t out_play[SP1_NUM_PLAY_LEDS]) {
+    if (mode == SP1_UI_MODE_ACID) {
+        /* Mode 5 (Acid Mode): bookend Side LEDs 1 + 4 (distinct from single LEDs & bars) */
+        out_play[0] = brightness;
+        out_play[3] = brightness;
+    } else {
+        const uint8_t mode_idx = ((uint8_t)mode < 4U) ? (uint8_t)mode : 0U;
+        out_play[mode_idx] = brightness;
+    }
+}
+
 static void render_side_leds(sp1_ui_mapper_t *ui,
                              const sp1_sequencer_t *seq,
                              uint8_t out_play[SP1_NUM_PLAY_LEDS]) {
-    const uint8_t mode_idx = ((uint8_t)ui->mode < 4U) ? (uint8_t)ui->mode : 0U;
-
     /* Priority 1: Master Volume HUD (800 ms vertical bar on Vol-/Vol+) */
     if (ui->volume_hud_ms > 0U) {
         const float vol_norm = (float)ui->dsp.master_volume * SP1_UI_INV_127;
@@ -1066,7 +1198,7 @@ static void render_side_leds(sp1_ui_mapper_t *ui,
             }
             lit = ((phase & 1U) != 0U);
         }
-        out_play[mode_idx] = lit ? 255U : 0U;
+        render_mode_side_indicator(ui->mode, lit ? 255U : 0U, out_play);
         return;
     }
 
@@ -1114,12 +1246,12 @@ static void render_side_leds(sp1_ui_mapper_t *ui,
         return;
     }
 
-    /* Priority 5: Stopped Resting State — Dim Glow on Active Mode's Side LED */
+    /* Priority 5: Stopped Resting State — Dim Glow on Active Mode's Side LED(s) */
     const uint8_t floor_val = ext_mode ? 12U : 0U;
     for (uint8_t p = 0U; p < SP1_NUM_PLAY_LEDS; ++p) {
         out_play[p] = floor_val;
     }
-    out_play[mode_idx] = ext_mode ? 80U : SP1_UI_LED_SIDE_REST_MODE;
+    render_mode_side_indicator(ui->mode, ext_mode ? 80U : SP1_UI_LED_SIDE_REST_MODE, out_play);
 }
 
 static void render_track_leds(const sp1_ui_mapper_t *ui,

@@ -25,11 +25,15 @@ static void print_usage(const char *prog) {
             "  --dilla-hat-ms <ms>       Hi-Hat Dilla nudge in ms [-35..35] (default: -12)\n"
             "  --snare-morph <0.0..1.0>  Track 2 morph: 0.0=Rimshot .. 1.0=Snare (default: 0.65)\n"
             "  --hat-decay <0.0..1.0>    Track 3 decay: 0.0=Closed .. 1.0=Open (default: 0.25)\n"
+            "  --bass-cutoff <0.0..1.0>  Track 4 303 filter cutoff (default: 0.36)\n"
+            "  --bass-res <0.0..1.0>     Track 4 303 filter resonance (default: 0.62)\n"
+            "  --bass-scale <0..5>       Track 4 303 scale index (default: 2=Phrygian)\n"
+            "  --bass-root <24..48>      Track 4 303 MIDI root note (default: 33=A1)\n"
             "  --dj-filter <0.0..1.0>    Master DJ SVF: <0.45=LP, 0.50=Bypass, >0.55=HP (default: 0.50)\n"
             "  --stutter-div <0..5>      Beat-Repeat: 0=Off, 1=1/4, 2=1/8, 3=1/16, 4=1/32, 5=1/64\n"
             "  --crush <0.0..1.0>        Bitcrusher / ZOH decimator amount (default: 0.0)\n"
             "  --dub-delay <0.0..1.0>    Dub Ping-Pong Delay send level (default: 0.22)\n"
-            "  --fx-showcase             Automate Rimshot->Snare morph, DJ SVF, Stutter & Crush\n"
+            "  --fx-showcase             Automate 303 Acid sweep, Snare morph, DJ SVF, Stutter & Crush\n"
             "  --quiet                   Suppress MIDI CSV mirroring to stdout\n"
             "  --help                    Show this help text\n",
             prog);
@@ -43,6 +47,12 @@ static void apply_showcase_automation(sp1_drum_synth_t *synth,
         return;
     }
     const float progress = (float)frame / (float)total_frames;
+
+    /* Continuous 303 Acid Cutoff + Resonance sweep across the entire render */
+    const float acid_cut = 0.22f + (0.62f * progress);
+    const float acid_res = 0.55f + (0.30f * progress);
+    sp1_drum_voices_set_voice_param(synth, SP1_SEQ_TRACK_BASS, 0U, acid_cut);
+    sp1_drum_voices_set_voice_param(synth, SP1_SEQ_TRACK_BASS, 1U, acid_res);
 
     /* Quarter 1 (0.00..0.25): Tight woody 808/909 Rimshot morphing toward snappy Snare */
     if (progress < 0.25f) {
@@ -91,6 +101,10 @@ int main(int argc, char **argv) {
     double dilla_hat_ms = -12.0;
     double snare_morph = 0.65;
     double hat_decay = 0.25;
+    double bass_cutoff = 0.36;
+    double bass_res = 0.62;
+    long bass_scale = 2L;
+    long bass_root = 33L;
     double dj_filter = 0.50;
     long stutter_div = 0L;
     double crush = 0.0;
@@ -146,6 +160,30 @@ int main(int argc, char **argv) {
                 fprintf(stderr, "Error: --hat-decay must be between 0.0 and 1.0\n");
                 return 1;
             }
+        } else if (strcmp(argv[i], "--bass-cutoff") == 0 && (i + 1) < argc) {
+            bass_cutoff = strtod(argv[++i], NULL);
+            if (bass_cutoff < 0.0 || bass_cutoff > 1.0) {
+                fprintf(stderr, "Error: --bass-cutoff must be between 0.0 and 1.0\n");
+                return 1;
+            }
+        } else if (strcmp(argv[i], "--bass-res") == 0 && (i + 1) < argc) {
+            bass_res = strtod(argv[++i], NULL);
+            if (bass_res < 0.0 || bass_res > 1.0) {
+                fprintf(stderr, "Error: --bass-res must be between 0.0 and 1.0\n");
+                return 1;
+            }
+        } else if (strcmp(argv[i], "--bass-scale") == 0 && (i + 1) < argc) {
+            bass_scale = strtol(argv[++i], NULL, 10);
+            if (bass_scale < 0L || bass_scale >= (long)SP1_BASS_NUM_SCALES) {
+                fprintf(stderr, "Error: --bass-scale must be between 0 and 5\n");
+                return 1;
+            }
+        } else if (strcmp(argv[i], "--bass-root") == 0 && (i + 1) < argc) {
+            bass_root = strtol(argv[++i], NULL, 10);
+            if (bass_root < (long)SP1_BASS_ROOT_MIN || bass_root > (long)SP1_BASS_ROOT_MAX) {
+                fprintf(stderr, "Error: --bass-root must be between 24 and 48\n");
+                return 1;
+            }
         } else if (strcmp(argv[i], "--dj-filter") == 0 && (i + 1) < argc) {
             dj_filter = strtod(argv[++i], NULL);
             if (dj_filter < 0.0 || dj_filter > 1.0) {
@@ -196,7 +234,7 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    /* Static allocation of full core + 4-voice drum synth + stereo master FX bus */
+    /* Static allocation of full core + 4-voice drum & 303 bass synth + stereo master FX bus */
     static sp1_sequencer_t seq;
     static sp1_ui_mapper_t ui;
     static sp1_drum_synth_t synth;
@@ -209,9 +247,13 @@ int main(int argc, char **argv) {
 
     sp1_seq_set_bpm(&seq, (float)bpm);
     sp1_seq_set_swing(&seq, (float)(swing_pct * 0.01));
+    sp1_seq_bass_set_scale(&seq, (uint8_t)bass_scale);
+    sp1_seq_bass_set_root(&seq, (uint8_t)bass_root);
 
     sp1_drum_voices_set_snare_morph(&synth, (float)snare_morph);
     sp1_drum_voices_set_hat_decay(&synth, (float)hat_decay);
+    sp1_drum_voices_set_voice_param(&synth, SP1_SEQ_TRACK_BASS, 0U, (float)bass_cutoff);
+    sp1_drum_voices_set_voice_param(&synth, SP1_SEQ_TRACK_BASS, 1U, (float)bass_res);
     sp1_master_fx_set_dj_filter(&fx, (float)dj_filter, 1.85f);
     sp1_master_fx_set_stutter(&fx, (sp1_stutter_div_t)stutter_div);
     sp1_master_fx_set_bitcrusher(&fx, (float)crush);
@@ -229,9 +271,9 @@ int main(int argc, char **argv) {
     sp1_seq_set_track_pattern(&seq, 2U, 11U, 16U, 0U);
     sp1_seq_set_track_nudge_ms(&seq, 2U, (float)dilla_hat_ms);
 
-    /* Track 3 (2-Op FM / Wavefold Perc, GM 45): E(5,12, rot=1) polymeter, +8 ms pocket */
-    sp1_seq_set_track_pattern(&seq, 3U, 5U, 12U, 1U);
-    sp1_seq_set_track_nudge_ms(&seq, 3U, 8.0f);
+    /* Track 3 (303 Acid Bass, Ch 2 Melodic): E(11,16, rot=0) groovy acid line */
+    sp1_seq_set_track_pattern(&seq, 3U, 11U, 16U, 0U);
+    sp1_seq_set_track_nudge_ms(&seq, 3U, 0.0f);
 
     sp1_seq_start(&seq);
 

@@ -80,7 +80,8 @@ typedef enum {
     SP1_UI_MODE_TRACK   = 1,    /* Side LED 2: 4-Ch Mixer, Tone Filter, Pan, Delay Send, Prob */
     SP1_UI_MODE_SOUND   = 2,    /* Side LED 3: Macros, Finger-Drum Audition, Kits, 4x4 Synth */
     SP1_UI_MODE_PERF    = 3,    /* Side LED 4: DJ SVF, Bitcrusher, Tape Delay, Stutter, Bend */
-    SP1_UI_MODE_COUNT   = 4
+    SP1_UI_MODE_ACID    = 4,    /* Side LEDs 1+4: Dedicated 303 Acid Bass Jamming & Pattern DNA */
+    SP1_UI_MODE_COUNT   = 5
 } sp1_ui_mode_t;
 
 typedef enum {
@@ -92,7 +93,7 @@ typedef enum {
 } sp1_led_meter_style_t;
 
 /* Complete DSP target parameter snapshot driven by UI Mapper.
- * Static RAM: ~176 bytes. */
+ * Static RAM: ~188 bytes. */
 typedef struct {
     /* Master Performance FX & Volume */
     float dj_filter_pos;            /* [0.0f..1.0f], 0.50f = center bypass */
@@ -112,14 +113,17 @@ typedef struct {
     float kick_drive;               /* Convenience mirror of voice_params[0][3] */
     float snare_morph;              /* Convenience mirror of voice_params[1][1] */
     float hat_decay;                /* Convenience mirror of voice_params[2][1] */
-    float perc_timbre;              /* Convenience mirror of voice_params[3][3] */
+    float perc_timbre;              /* Convenience mirror of voice_params[3][0] (303 Cutoff) */
+    float bass_wave_blend;          /* Track 4 303 Wave Blend [0.0=Saw .. 1.0=Square] */
+    float bass_accent_amt;          /* Track 4 303 Accent depth [0.0..1.0] */
+    float bass_drive;               /* Track 4 303 Pre-filter Overdrive [0.0..1.0] */
     uint8_t active_kit;             /* Curated kit index [0..3] */
     uint8_t kit_change_seq;         /* Increments whenever a kit preset is loaded */
 
     /* 4-Track Mixer Channel Strip */
     float track_level[SP1_SEQ_NUM_TRACKS];      /* [0.0f..1.0f], default 0.87f (~unity) */
     float track_pan[SP1_SEQ_NUM_TRACKS];        /* [0.0f..1.0f], 0.50f = center */
-    float track_delay_send[SP1_SEQ_NUM_TRACKS]; /* [0.0f..1.0f], Snare/Perc pre-sent */
+    float track_delay_send[SP1_SEQ_NUM_TRACKS]; /* [0.0f..1.0f], Snare/Bass pre-sent */
     float track_tone[SP1_SEQ_NUM_TRACKS];       /* [0.0f..1.0f], 0.50f = flat bypass */
 
     /* Live Dub Siren (DS71 + EP-136: Function hold / Function + T1..T4 during playback) */

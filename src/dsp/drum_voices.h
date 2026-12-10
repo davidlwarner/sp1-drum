@@ -252,30 +252,36 @@ typedef struct {
     uint8_t pad[3];
 } sp1_hat_voice_t;
 
-/* Track 4 — 2-Op FM / West-Coast Wavefold Perc Voice. Static RAM: 80 bytes. */
+/* Track 4 — 303-Style Acid Bass Synth Voice (PolyBLEP Saw/Sq + 18 dB/oct Diode TPT +
+ * Kick Side-Chain Ducking). Static RAM: ~152 bytes. */
 typedef struct {
-    uint32_t carrier_phase;
-    uint32_t mod_phase;
-    float prev_mod;
-    float amp_env;
-    float pitch_env;
-    float index_env;
-    float amp_decay_coeff;
-    float pitch_decay_coeff;
-    float index_decay_coeff;
-    float carrier_base_hz;
-    float pitch_span_hz;
-    float mod_ratio;
-    float mod_phase_scale;  /* Clamped <= SP1_DSP_MAX_MOD_PHASE_SCALE (2.0e9f) */
-    float fb_phase_scale;   /* Clamped <= SP1_DSP_MAX_FB_PHASE_SCALE  (5.0e8f) */
+    sp1_svf_t svf;              /* 2-pole resonant Cytomic TPT SVF (cascaded after 1-pole LP) */
+    uint32_t phase;
+    uint32_t gate_frames_rem;   /* Remaining note gate frames before smooth release */
+    float current_freq_hz;      /* Instantaneous pitch (glides smoothly on Slide) */
+    float target_freq_hz;       /* Target MIDI note frequency */
+    float lp1_z;                /* 1-pole pre-stage LP state (completes 18 dB/oct 3-pole slope) */
+    float lp1_g;                /* 1-pole LP coefficient */
+    float hp_z;                 /* ~35 Hz sub-rumble HPF state */
+    float amp_env;              /* VCA envelope with ~1.5 ms anti-click attack & ~15 ms release */
+    float filter_env;           /* Exponential filter cutoff envelope */
+    float accent_env;           /* Classic 303 accent "wow" sweep envelope */
+    float filter_decay_coeff;   /* Normal filter decay multiplier (~60..700 ms) */
+    float accent_decay_coeff;   /* Snappier accented filter decay multiplier */
+    float kick_duck_env;        /* Automatic Kick side-chain ducking follower [0..1] */
     float velocity_gain;
-    float pitch_param;      /* p0: [0.0..1.0], 0.50 = nominal */
-    float ratio_param;      /* p1: [0.0..1.0], harmonic <-> clangorous */
-    float decay_param;      /* p2: [0.0..1.0], amp & pitch sweep */
-    float timbre_morph;     /* p3: [0.0..1.0], FM depth & wavefold */
+    float cutoff_param;         /* p0: [0.0..1.0] Filter Cutoff (~50 Hz .. 6.5 kHz) */
+    float res_param;            /* p1: [0.0..1.0] Resonance (0.707 .. 11.5 Q) */
+    float env_mod_param;        /* p2: [0.0..1.0] Filter Envelope Mod depth */
+    float decay_param;          /* p3: [0.0..1.0] Filter/Amp Decay (~60 ms .. 700 ms) */
+    float wave_blend;           /* [0.0..1.0]: 0.0 = Sawtooth .. 1.0 = Square */
+    float accent_param;         /* [0.0..1.0]: Accent boost & squelch depth */
+    float drive_param;          /* [0.0..1.0]: Pre-filter overdrive saturation */
+    bool gate_open;
+    bool accented;
     bool active;
-    uint8_t pad[3];
-} sp1_perc_voice_t;
+    uint8_t pad;
+} sp1_bass303_voice_t;
 
 /* Classic Benidub DS71 Bank A LFO Waveforms (triggered via Function + T1..T4). */
 typedef enum {
@@ -327,18 +333,18 @@ typedef struct {
     uint8_t pad[3];
 } sp1_dub_siren_t;
 
-/* Complete 4-Voice Drum Synthesizer + 4 Channel Strips + Dub Siren State.
- * Static RAM: ~580 bytes total (zero dynamic allocation). */
+/* Complete 4-Voice Synthesizer (Kick, Snare, Hat, 303 Acid Bass) + 4 Channel Strips + Dub Siren.
+ * Static RAM: ~652 bytes total (zero dynamic allocation). */
 typedef struct {
     sp1_kick_voice_t kick;
     sp1_snare_voice_t snare;
     sp1_hat_voice_t hat;
-    sp1_perc_voice_t perc;
+    sp1_bass303_voice_t bass;
     sp1_track_strip_t strips[SP1_SEQ_NUM_TRACKS];
     sp1_dub_siren_t siren;
 } sp1_drum_synth_t;
 
-/* ── Public 4-Voice Drum Synth + Channel Strip + Dub Siren API ───────────── */
+/* ── Public 4-Voice Drum + 303 Bass Synth + Channel Strip + Dub Siren API ── */
 
 void sp1_drum_voices_init(sp1_drum_synth_t *synth);
 
@@ -349,6 +355,23 @@ void sp1_drum_voices_trigger(sp1_drum_synth_t *synth,
                              uint8_t velocity,
                              bool accent);
 
+/* Melodic 303 Bass trigger (Track 4) with MIDI pitch, legato slide, and gate length */
+void sp1_drum_voices_trigger_bass(sp1_drum_synth_t *synth,
+                                  uint8_t midi_note,
+                                  uint8_t velocity,
+                                  bool accent,
+                                  bool slide,
+                                  uint32_t gate_frames);
+
+/* Smooth anti-click release for Track 4 303 Bass (e.g. on transport Stop) */
+void sp1_drum_voices_release_bass(sp1_drum_synth_t *synth);
+
+/* Extended Track 4 303 tone parameters (Mode 5 Hold T2 + F1..F3) */
+void sp1_drum_voices_set_bass_extra(sp1_drum_synth_t *synth,
+                                    float wave_blend_0_to_1,
+                                    float accent_amt_0_to_1,
+                                    float drive_0_to_1);
+
 /* Macro voice setters (Mode 3 unshifted F1–F4: preserve custom Pitch/Filter edits) */
 void sp1_drum_voices_set_kick_params(sp1_drum_synth_t *synth,
                                      float decay_0_to_1,
@@ -357,10 +380,13 @@ void sp1_drum_voices_set_snare_morph(sp1_drum_synth_t *synth,
                                      float morph_0_rim_to_1_snare);
 void sp1_drum_voices_set_hat_decay(sp1_drum_synth_t *synth,
                                    float decay_0_closed_to_1_open);
+void sp1_drum_voices_set_bass_cutoff(sp1_drum_synth_t *synth,
+                                     float cutoff_0_to_1);
+/* Legacy alias mapping to sp1_drum_voices_set_bass_cutoff() */
 void sp1_drum_voices_set_perc_timbre(sp1_drum_synth_t *synth,
                                      float timbre_0_to_1);
 
-/* Deep 4-parameter per-voice sound design (Mode 3 Hold T_x + F1–F4) */
+/* Deep 4-parameter per-voice sound design (Mode 3 Hold T_x + F1–F4 & Mode 5 F1–F4) */
 void sp1_drum_voices_set_voice_param(sp1_drum_synth_t *synth,
                                      uint8_t track,
                                      uint8_t param_idx,

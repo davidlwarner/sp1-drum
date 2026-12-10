@@ -214,10 +214,11 @@ static void test_track3_hihat_6osc_metallic_closed_vs_open_decay(void) {
 static void test_track4_fm_wavefold_perc_clamped_phase_scale(void) {
     sp1_drum_synth_t synth;
     sp1_drum_voices_init(&synth);
-    /* Push timbre morph to 1.0f (maximum FM index & modulator feedback + wavefolding) */
+    /* Push Track 4 303 Bass Cutoff & Resonance to maximum and verify bounded finite output */
     sp1_drum_voices_set_perc_timbre(&synth, 1.0f);
-    TEST_ASSERT(synth.perc.mod_phase_scale <= SP1_DSP_MAX_MOD_PHASE_SCALE);
-    TEST_ASSERT(synth.perc.fb_phase_scale <= SP1_DSP_MAX_FB_PHASE_SCALE);
+    sp1_drum_voices_set_voice_param(&synth, 3U, 1U, 1.0f);
+    TEST_ASSERT_FLOAT_NEAR(1.0f, synth.bass.cutoff_param, 0.001f);
+    TEST_ASSERT_FLOAT_NEAR(1.0f, synth.bass.res_param, 0.001f);
 
     sp1_drum_voices_trigger(&synth, 3U, 127U, true);
 
@@ -243,8 +244,8 @@ static void test_track4_fm_wavefold_perc_clamped_phase_scale(void) {
         }
     }
 
-    TEST_ASSERT(peak > 0.25f && peak <= 1.2f);
-    TEST_ASSERT(max_send > 0.15f);
+    TEST_ASSERT(peak > 0.20f && peak <= 1.5f);
+    TEST_ASSERT(max_send > 0.05f);
 }
 
 static void test_sample_accurate_intra_block_trigger_dispatch(void) {

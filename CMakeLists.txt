@@ -28,6 +28,7 @@ set(APP_SOURCES
 set(CORE_SOURCES
     src/core/euclid.c
     src/core/clock_sync.c
+    src/core/bass303_seq.c
     src/core/sequencer.c
     src/core/ui_mapper.c
 )

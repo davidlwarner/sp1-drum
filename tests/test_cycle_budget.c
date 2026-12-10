@@ -275,8 +275,9 @@ static void test_worst_case_polyphonic_dsp_cycle_budget(void) {
         if (synth.hat.active) {
             block_cycles += 9792U;
         }
-        if (synth.perc.active) {
-            block_cycles += 11904U;
+        if (synth.bass.active) {
+            /* Voice 4 303 Acid Bass (PolyBLEP Saw/Sq + 18dB Diode TPT + HPF + Duck): ~120 cyc/frame */
+            block_cycles += 11520U;
         }
         for (uint8_t t = 0U; t < SP1_SEQ_NUM_TRACKS; ++t) {
             if (synth.strips[t].tone_mode != 0U) {

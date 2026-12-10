@@ -33,10 +33,11 @@ target_include_directories(sp1_hal_host PUBLIC
 )
 target_link_libraries(sp1_hal_host PRIVATE sp1_strict_warnings)
 
-# Pure C11 Sequencer, 24 PPQN Clock, Euclidean & UI/LED Core static library
+# Pure C11 Sequencer, 24 PPQN Clock, Euclidean, 303 Acid Bass & UI/LED Core static library
 add_library(sp1_core STATIC
     "${SP1_REPO_ROOT}/src/core/euclid.c"
     "${SP1_REPO_ROOT}/src/core/clock_sync.c"
+    "${SP1_REPO_ROOT}/src/core/bass303_seq.c"
     "${SP1_REPO_ROOT}/src/core/sequencer.c"
     "${SP1_REPO_ROOT}/src/core/ui_mapper.c"
 )
@@ -45,7 +46,7 @@ target_include_directories(sp1_core PUBLIC
 )
 target_link_libraries(sp1_core PUBLIC sp1_hal_host PRIVATE sp1_strict_warnings)
 
-# Pure C11 4-Voice Drum Synth & Stereo Master Performance FX Bus static library
+# Pure C11 4-Voice Drum + 303 Bass Synth & Stereo Master Performance FX Bus static library
 add_library(sp1_dsp STATIC
     "${SP1_REPO_ROOT}/src/dsp/drum_voices.c"
     "${SP1_REPO_ROOT}/src/dsp/master_fx.c"
@@ -79,6 +80,7 @@ sp1_add_host_test(test_hal_cpp_compat test_hal_cpp_compat.cpp)
 sp1_add_host_test(test_euclid test_euclid.c)
 sp1_add_host_test(test_clock_sync test_clock_sync.c)
 sp1_add_host_test(test_sequencer test_sequencer.c)
+sp1_add_host_test(test_bass303 test_bass303.c)
 sp1_add_host_test(test_ui_mapper test_ui_mapper.c)
 sp1_add_host_test(test_core_cpp_compat test_core_cpp_compat.cpp)
 sp1_add_host_test(test_drum_voices test_drum_voices.c)

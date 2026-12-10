@@ -33,9 +33,16 @@ int main() {
     sp1_master_fx_set_bitcrusher(&fx, 0.0f);
     sp1_master_fx_set_dub_delay(&fx, 0.25f, 0.45f);
 
-    const sp1_seq_trigger_event_t trig = {
-        0ULL, 0U, 0U, 0U, 120U, true
-    };
+    sp1_seq_trigger_event_t trig{};
+    trig.sample_frame = 0ULL;
+    trig.block_offset = 0U;
+    trig.gate_frames = 2400U;
+    trig.track = 0U;
+    trig.step_index = 0U;
+    trig.velocity = 120U;
+    trig.midi_note = 36U;
+    trig.accent = true;
+    trig.slide = false;
 
     float main_l[SP1_AUDIO_BLOCK_FRAMES]{};
     float main_r[SP1_AUDIO_BLOCK_FRAMES]{};

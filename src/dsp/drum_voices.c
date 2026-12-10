@@ -84,36 +84,56 @@ static const float k_hat_metallic_hz[SP1_DSP_HAT_NUM_OSC] = {
     205.0f, 304.0f, 369.0f, 522.0f, 540.0f, 800.0f
 };
 
-/* 4 Curated Drum Synth Kit Presets in .rodata Flash (256 B, 0 B SRAM):
- *  - Kit 0: Classic 808 / 909 (Boot Default)
- *  - Kit 1: Dry Woody Rim & Tight Sub
- *  - Kit 2: Industrial FM & Buchla Metal
- *  - Kit 3: Lo-Fi Dub & Open Sizzle */
+/* Flash-resident MIDI note [24..87] (C1..D#6) to Hz LUT (256 B .rodata, 0 B SRAM). */
+static const float k_midi_hz_lut_24_87[64] = {
+    32.703196f,  34.647829f,  36.708096f,  38.890873f,  41.203445f,  43.653529f,  46.249303f,  48.999429f,
+    51.913087f,  55.000000f,  58.270470f,  61.735413f,  65.406391f,  69.295658f,  73.416192f,  77.781746f,
+    82.406889f,  87.307058f,  92.498606f,  97.998859f, 103.826174f, 110.000000f, 116.540940f, 123.470825f,
+   130.812783f, 138.591315f, 146.832384f, 155.563492f, 164.813778f, 174.614116f, 184.997211f, 195.997718f,
+   207.652349f, 220.000000f, 233.081881f, 246.941651f, 261.625565f, 277.182631f, 293.664768f, 311.126984f,
+   329.627557f, 349.228231f, 369.994423f, 391.995436f, 415.304698f, 440.000000f, 466.163762f, 493.883301f,
+   523.251131f, 554.365262f, 587.329536f, 622.253967f, 659.255114f, 698.456463f, 739.988845f, 783.990872f,
+   830.609395f, 880.000000f, 932.327523f, 987.766603f, 1046.50226f, 1108.73052f, 1174.65907f, 1244.50793f
+};
+
+/* 4 Curated Drum + 303 Acid Bass Kit Presets in .rodata Flash (256 B, 0 B SRAM):
+ *  - Kit 0: Classic 808 / 909 + Acid 303 (Boot Default)
+ *  - Kit 1: Dry Woody Rim & Tight Sub Acid
+ *  - Kit 2: Industrial FM & Squelchy 303
+ *  - Kit 3: Lo-Fi Dub & Deep Square Bass */
 static const float k_drum_kit_presets[SP1_DRUM_NUM_KITS][SP1_SEQ_NUM_TRACKS][SP1_DRUM_NUM_VOICE_PARAMS] = {
-    {   /* Kit 0: Classic 808 / 909 */
+    {   /* Kit 0: Classic 808 / 909 + Acid */
         { 0.50f, 0.45f, 0.50f, 0.35f }, /* Kick: 45 Hz, balanced punch & drive */
         { 0.50f, 0.65f, 0.65f, 0.50f }, /* Snare: crisp rim-snare */
         { 0.50f, 0.20f, 0.50f, 0.50f }, /* Hat: tight closed metallic 808 hat */
-        { 0.50f, 0.45f, 0.45f, 0.45f }, /* Perc: balanced FM / wavefold */
+        { 0.36f, 0.62f, 0.65f, 0.42f }, /* 303 Bass: classic acid saw squelch */
     },
-    {   /* Kit 1: Dry Woody Rim & Tight Sub */
+    {   /* Kit 1: Dry Woody Rim & Tight Sub Acid */
         { 0.64f, 0.22f, 0.35f, 0.18f }, /* Kick: tight warm 54 Hz punch */
         { 0.52f, 0.08f, 0.15f, 0.35f }, /* Snare: pure woody 808 rimshot */
         { 0.66f, 0.08f, 0.65f, 0.30f }, /* Hat: ultra-short high metallic tick */
-        { 0.38f, 0.12f, 0.28f, 0.12f }, /* Perc: hollow woody FM conga/clave */
+        { 0.28f, 0.35f, 0.45f, 0.32f }, /* 303 Bass: tight woody acid sub */
     },
-    {   /* Kit 2: Industrial FM & Buchla Metal */
+    {   /* Kit 2: Industrial FM & Squelchy 303 */
         { 0.34f, 0.72f, 0.88f, 0.88f }, /* Kick: aggressive folded sub */
         { 0.72f, 0.82f, 0.75f, 0.84f }, /* Snare: bright metallic crack */
         { 0.22f, 0.55f, 0.32f, 0.15f }, /* Hat: dark clangorous gong cluster */
-        { 0.68f, 0.88f, 0.68f, 0.92f }, /* Perc: gnarly West-Coast wavefold clang */
+        { 0.48f, 0.86f, 0.85f, 0.55f }, /* 303 Bass: screaming high-res acid */
     },
-    {   /* Kit 3: Lo-Fi Dub & Open Sizzle */
+    {   /* Kit 3: Lo-Fi Dub & Deep Square Bass */
         { 0.20f, 0.84f, 0.28f, 0.45f }, /* Kick: deep 35 Hz sound-system sub */
         { 0.38f, 0.55f, 0.80f, 0.26f }, /* Snare: dark vintage dub snare */
         { 0.56f, 0.72f, 0.68f, 0.78f }, /* Hat: shimmering open sizzle hat */
-        { 0.76f, 0.28f, 0.86f, 0.42f }, /* Perc: dub syndrum / laser sweep */
+        { 0.24f, 0.42f, 0.38f, 0.68f }, /* 303 Bass: warm hollow square dub bass */
     },
+};
+
+/* Extended 303 kit presets: { wave_blend (0=Saw..1=Sq), accent_amt, drive } */
+static const float k_bass_kit_extra[SP1_DRUM_NUM_KITS][3] = {
+    { 0.00f, 0.65f, 0.35f }, /* Kit 0: Pure Saw, classic accent & warm drive */
+    { 0.35f, 0.45f, 0.20f }, /* Kit 1: Saw/Sq blend, clean tight drive */
+    { 0.15f, 0.90f, 0.75f }, /* Kit 2: Saw-heavy, aggressive accent & overdrive */
+    { 0.90f, 0.40f, 0.28f }, /* Kit 3: Hollow Square dub bass */
 };
 
 #define SP1_DSP_BIPOLAR_LOW     0.45f
@@ -250,32 +270,40 @@ static void update_hat_coeffs(sp1_hat_voice_t *h) {
     h->noise_gain = 0.70f * nm;
 }
 
-static void update_perc_coeffs(sp1_perc_voice_t *p) {
-    const float pitch_bi = bipolar_detent(p->pitch_param);
-    const float pitch_scale = (pitch_bi < 0.0f) ? (1.0f + (0.48f * pitch_bi))
-                                                : (1.0f + (0.80f * pitch_bi));
-    const float r = p->ratio_param;
-    const float d = p->decay_param;
-    const float m = p->timbre_morph;
-
-    p->amp_decay_coeff = 0.99890f + (0.00075f * d);
-    p->pitch_decay_coeff = 0.99580f + (0.00220f * d);
-    p->index_decay_coeff = 0.99840f;
-    p->carrier_base_hz = (290.0f + (190.0f * m)) * pitch_scale;
-    p->pitch_span_hz = (140.0f + (320.0f * d)) * pitch_scale;
-    p->mod_ratio = 1.00f + (2.40f * r);
-
-    float mod_scale = (2.5e8f + (1.50e9f * m));
-    if (mod_scale > SP1_DSP_MAX_MOD_PHASE_SCALE) {
-        mod_scale = SP1_DSP_MAX_MOD_PHASE_SCALE;
+static inline float midi_note_to_hz(uint8_t midi_note) {
+    if (midi_note <= 24U) {
+        return k_midi_hz_lut_24_87[0];
     }
-    p->mod_phase_scale = mod_scale;
-
-    float fb_scale = (1.0e8f + (3.5e8f * m));
-    if (fb_scale > SP1_DSP_MAX_FB_PHASE_SCALE) {
-        fb_scale = SP1_DSP_MAX_FB_PHASE_SCALE;
+    if (midi_note >= 87U) {
+        return k_midi_hz_lut_24_87[63];
     }
-    p->fb_phase_scale = fb_scale;
+    return k_midi_hz_lut_24_87[midi_note - 24U];
+}
+
+/* Division-free PolyBLEP residual using precomputed inv_dt = 1.0f / dt. */
+static inline float poly_blep(float t, float dt, float inv_dt) {
+    if (t < dt) {
+        const float x = t * inv_dt;
+        return (x + x) - (x * x) - 1.0f;
+    }
+    if (t > (1.0f - dt)) {
+        const float x = (t - 1.0f) * inv_dt;
+        return (x * x) + (x + x) + 1.0f;
+    }
+    return 0.0f;
+}
+
+static void update_bass_coeffs(sp1_bass303_voice_t *b) {
+    /* Filter decay: ~60 ms (0.99825f) .. ~700 ms (0.99985f) @ 48 kHz.
+     * Accented notes snap faster (~0.45x decay time) for the classic 303 "wow" bark. */
+    const float d = b->decay_param;
+    const float inv_d = 1.0f - d;
+    const float decay_step = 0.00014f + (inv_d * inv_d * 0.00160f);
+    b->filter_decay_coeff = 1.0f - decay_step;
+    b->accent_decay_coeff = 1.0f - (decay_step * 2.10f);
+    if (b->accent_decay_coeff < 0.9945f) {
+        b->accent_decay_coeff = 0.9945f;
+    }
 }
 
 /* ── Division-Free Register-Resident Voice Segment Renderers ─────────────── */
@@ -679,7 +707,7 @@ static SP1_DSP_NOINLINE void render_hat_segment(sp1_hat_voice_t *v,
     v->active = active;
 }
 
-static SP1_DSP_NOINLINE void render_perc_segment(sp1_perc_voice_t *v,
+static SP1_DSP_NOINLINE void render_bass_segment(sp1_bass303_voice_t *v,
                                                  sp1_track_strip_t *strip,
                                                  float *out_main_l,
                                                  float *out_main_r,
@@ -691,94 +719,185 @@ static SP1_DSP_NOINLINE void render_perc_segment(sp1_perc_voice_t *v,
         return;
     }
 
-    uint32_t carrier_phase = v->carrier_phase;
-    uint32_t mod_phase = v->mod_phase;
-    float prev_mod = v->prev_mod;
+    uint32_t phase = v->phase;
+    uint32_t gate_rem = v->gate_frames_rem;
+    bool gate_open = v->gate_open;
+    float cur_hz = v->current_freq_hz;
+    const float tgt_hz = v->target_freq_hz;
+    float lp1_z = v->lp1_z;
+    float hp_z = v->hp_z;
     float amp_env = v->amp_env;
-    float pitch_env = v->pitch_env;
-    float index_env = v->index_env;
+    float filter_env = v->filter_env;
+    float accent_env = v->accent_env;
+    float duck_env = v->kick_duck_env;
 
-    const float amp_decay = v->amp_decay_coeff;
-    const float pitch_decay = v->pitch_decay_coeff;
-    const float index_decay = v->index_decay_coeff;
-    const uint32_t carrier_base_inc = sp1_hz_to_phase_inc(v->carrier_base_hz);
-    const float carrier_span_inc_f = v->pitch_span_hz * SP1_DSP_PHASE_SCALE;
-    const uint32_t mod_base_inc = sp1_hz_to_phase_inc(v->carrier_base_hz * v->mod_ratio);
-    const float mod_span_inc_f = (v->pitch_span_hz * v->mod_ratio) * SP1_DSP_PHASE_SCALE;
+    const float filt_decay = v->accented ? v->accent_decay_coeff : v->filter_decay_coeff;
+    const float wave_blend = v->wave_blend;
+    const float pre_drive = 1.0f + (v->drive_param * 2.40f);
+    const float base_cutoff_hz = 55.0f + (v->cutoff_param * v->cutoff_param * 6445.0f);
+    const float env_mod_hz = v->env_mod_param * v->env_mod_param * 9500.0f;
+    const float acc_mod_hz = v->accent_param * 5200.0f;
+    const float base_q = 0.707f + (v->res_param * v->res_param * 9.80f);
+    const float acc_q_boost = v->accent_param * 1.45f;
 
-    const float fb_scale = v->fb_phase_scale;
-    const float mod_scale = v->mod_phase_scale;
-    const float timbre_scale = v->timbre_morph * 2.10f;
+    /* ~60 ms exponential slide coefficient @ 48 kHz: 1 - exp(-1 / (0.060 * 48000)) ~= 0.000347 */
+    const float slide_coeff = 0.00042f;
+    /* ~1.5 ms anti-click attack (0.014f), ~15 ms smooth gate-off release (0.9968f) */
+    const float amp_attack = 0.014f;
+    const float amp_release = 0.9968f;
+    /* ~35 Hz 1-pole sub-rumble HPF coefficient @ 48 kHz */
+    const float hpf_g = 0.00456f;
+    /* Automatic Kick side-chain ducking (~-5.0 dB peak dip, ~80 ms recovery) */
+    const float duck_depth = 0.46f;
+    const float duck_decay = 0.99974f;
 
     const float ch_gain = v->velocity_gain * strip->level_gain;
-    const float gain_l = ch_gain * 1.05f * strip->pan_l;
-    const float gain_r = ch_gain * 0.78f * strip->pan_r;
-    const float send_l_gain = ch_gain * 1.15f * strip->delay_send;
-    const float send_r_gain = ch_gain * 0.85f * strip->delay_send;
+    const float gain_l = ch_gain * strip->pan_l;
+    const float gain_r = ch_gain * strip->pan_r;
+    const float send_l_gain = ch_gain * 0.95f * strip->delay_send;
+    const float send_r_gain = ch_gain * 0.95f * strip->delay_send;
     const bool has_send = (strip->delay_send > 0.001f) && (out_send_l != NULL) && (out_send_r != NULL);
     const uint8_t tone_mode = strip->tone_mode;
     const float tone_g = strip->tone_g;
     float tone_z = strip->tone_z;
     bool active = true;
 
-    for (uint32_t i = start; i < end; ++i) {
-        if (pitch_env > 0.0f) {
-            carrier_phase += carrier_base_inc + (uint32_t)(carrier_span_inc_f * pitch_env);
-            mod_phase += mod_base_inc + (uint32_t)(mod_span_inc_f * pitch_env);
-            pitch_env *= pitch_decay;
-            if (pitch_env < SP1_DSP_ENV_FLOOR) {
-                pitch_env = 0.0f;
+    /* Sub-chunk filter & PolyBLEP inv_dt updates every 32 frames (0.67 ms) so fast
+     * accented 303 envelopes sweep smoothly with zero division inside the inner loop. */
+    uint32_t pos = start;
+    while (pos < end && active) {
+        const uint32_t chunk_end = ((pos + 32U) < end) ? (pos + 32U) : end;
+
+        float eff_cutoff = base_cutoff_hz + (env_mod_hz * filter_env) + (acc_mod_hz * accent_env);
+        if (eff_cutoff < 45.0f) {
+            eff_cutoff = 45.0f;
+        } else if (eff_cutoff > 14000.0f) {
+            eff_cutoff = 14000.0f;
+        }
+        float eff_q = base_q + (acc_q_boost * accent_env);
+        if (eff_q > 11.5f) {
+            eff_q = 11.5f;
+        }
+
+        const float lp1_g = fast_onepole_g_control(eff_cutoff * 1.15f);
+        sp1_svf_set_params(&v->svf, eff_cutoff, eff_q);
+
+        float safe_hz = (cur_hz < 25.0f) ? 25.0f : cur_hz;
+        const float dt = safe_hz * SP1_DSP_INV_FS_HZ;
+        const float inv_dt = 1.0f / dt;
+
+        for (uint32_t i = pos; i < chunk_end; ++i) {
+            /* Smooth exponential slide toward target frequency */
+            if (cur_hz != tgt_hz) {
+                const float diff = tgt_hz - cur_hz;
+                if (fabsf(diff) < 0.02f) {
+                    cur_hz = tgt_hz;
+                } else {
+                    cur_hz += diff * slide_coeff;
+                }
             }
-        } else {
-            carrier_phase += carrier_base_inc;
-            mod_phase += mod_base_inc;
+
+            phase += sp1_hz_to_phase_inc(cur_hz);
+            const float t = (float)(phase >> 8U) * (1.0f / 16777216.0f);
+
+            /* PolyBLEP anti-aliased Sawtooth + Square with continuous blend */
+            const float blep0 = poly_blep(t, dt, inv_dt);
+            const float saw = (2.0f * t) - 1.0f - blep0;
+            float osc = saw;
+            if (wave_blend > 0.001f) {
+                const float t_half = (t >= 0.5f) ? (t - 0.5f) : (t + 0.5f);
+                const float sq = ((t < 0.5f) ? 1.0f : -1.0f) + blep0 - poly_blep(t_half, dt, inv_dt);
+                osc = saw + (wave_blend * (sq - saw));
+            }
+
+            /* Pre-filter analog overdrive -> 3-pole 18 dB/oct Diode-style TPT filter */
+            const float driven = sp1_soft_clip(osc * pre_drive);
+            lp1_z += lp1_g * (driven - lp1_z);
+            float lp_out = 0.0f;
+            sp1_svf_process(&v->svf, sp1_soft_clip(lp1_z * 1.12f), &lp_out, NULL, NULL);
+
+            /* Subtle ~35 Hz sub-rumble HPF to keep low-end clean under Kick */
+            hp_z += hpf_g * (lp_out - hp_z);
+            const float filt_sig = sp1_soft_clip((lp_out - hp_z) * 0.92f);
+
+            /* Anti-click VCA gate + accent boost + automatic Kick side-chain ducking */
+            if (gate_open) {
+                const float target_amp = 1.0f + (0.25f * accent_env);
+                amp_env += amp_attack * (target_amp - amp_env);
+                if (gate_rem > 0U) {
+                    gate_rem--;
+                    if (gate_rem == 0U) {
+                        gate_open = false;
+                    }
+                }
+            } else {
+                amp_env *= amp_release;
+                if (amp_env < SP1_DSP_ENV_FLOOR) {
+                    amp_env = 0.0f;
+                    filter_env = 0.0f;
+                    accent_env = 0.0f;
+                    active = false;
+                    break;
+                }
+            }
+
+            const float duck_gain = 1.0f - (duck_env * duck_depth);
+            if (duck_env > 0.0f) {
+                duck_env *= duck_decay;
+                if (duck_env < SP1_DSP_ENV_FLOOR) {
+                    duck_env = 0.0f;
+                }
+            }
+
+            float sig = filt_sig * amp_env * duck_gain;
+            if (tone_mode != 0U) {
+                tone_z += tone_g * (sig - tone_z);
+                sig = (tone_mode == 1U) ? tone_z : (sig - tone_z);
+            }
+
+            out_main_l[i] += sig * gain_l;
+            out_main_r[i] += sig * gain_r;
+            if (has_send) {
+                out_send_l[i] += sig * send_l_gain;
+                out_send_r[i] += sig * send_r_gain;
+            }
+
+            filter_env *= filt_decay;
+            if (filter_env < SP1_DSP_ENV_FLOOR) {
+                filter_env = 0.0f;
+            }
+            accent_env *= v->accent_decay_coeff;
+            if (accent_env < SP1_DSP_ENV_FLOOR) {
+                accent_env = 0.0f;
+            }
         }
 
-        const uint32_t fb_offset = (uint32_t)((int32_t)(prev_mod * fb_scale * index_env));
-        const float mod_sample = sp1_sine_lut(mod_phase + fb_offset);
-        prev_mod = mod_sample;
-
-        const uint32_t pm_offset = (uint32_t)((int32_t)(mod_sample * mod_scale * index_env));
-        const float carrier = sp1_sine_lut(carrier_phase + pm_offset);
-
-        const float fold_drive = 1.10f + (timbre_scale * index_env);
-        float sig = sp1_wavefold_lut(carrier * fold_drive) * amp_env;
-        if (tone_mode != 0U) {
-            tone_z += tone_g * (sig - tone_z);
-            sig = (tone_mode == 1U) ? tone_z : (sig - tone_z);
-        }
-
-        out_main_l[i] += sig * gain_l;
-        out_main_r[i] += sig * gain_r;
-        if (has_send) {
-            out_send_l[i] += sig * send_l_gain;
-            out_send_r[i] += sig * send_r_gain;
-        }
-
-        amp_env *= amp_decay;
-        index_env *= index_decay;
-        if (amp_env < SP1_DSP_ENV_FLOOR) {
-            amp_env = 0.0f;
-            pitch_env = 0.0f;
-            index_env = 0.0f;
-            active = false;
-            break;
-        }
+        pos = chunk_end;
     }
 
 #if !defined(__ARM_FP) || (__ARM_FP == 0)
     if (fabsf(tone_z) < SP1_DSP_DENORMAL_FLOOR) {
         tone_z = 0.0f;
     }
+    if (fabsf(lp1_z) < SP1_DSP_DENORMAL_FLOOR) {
+        lp1_z = 0.0f;
+    }
+    if (fabsf(hp_z) < SP1_DSP_DENORMAL_FLOOR) {
+        hp_z = 0.0f;
+    }
 #endif
 
     strip->tone_z = tone_z;
-    v->carrier_phase = carrier_phase;
-    v->mod_phase = mod_phase;
-    v->prev_mod = prev_mod;
+    v->phase = phase;
+    v->gate_frames_rem = gate_rem;
+    v->gate_open = gate_open;
+    v->current_freq_hz = cur_hz;
+    v->lp1_z = lp1_z;
+    v->hp_z = hp_z;
     v->amp_env = amp_env;
-    v->pitch_env = pitch_env;
-    v->index_env = index_env;
+    v->filter_env = filter_env;
+    v->accent_env = accent_env;
+    v->kick_duck_env = duck_env;
     v->active = active;
 }
 
@@ -948,11 +1067,14 @@ void sp1_drum_voices_load_kit(sp1_drum_synth_t *synth, uint8_t kit_idx) {
     synth->hat.noise_mix_param = k_drum_kit_presets[k][2][3];
     update_hat_coeffs(&synth->hat);
 
-    synth->perc.pitch_param  = k_drum_kit_presets[k][3][0];
-    synth->perc.ratio_param  = k_drum_kit_presets[k][3][1];
-    synth->perc.decay_param  = k_drum_kit_presets[k][3][2];
-    synth->perc.timbre_morph = k_drum_kit_presets[k][3][3];
-    update_perc_coeffs(&synth->perc);
+    synth->bass.cutoff_param  = k_drum_kit_presets[k][3][0];
+    synth->bass.res_param     = k_drum_kit_presets[k][3][1];
+    synth->bass.env_mod_param = k_drum_kit_presets[k][3][2];
+    synth->bass.decay_param   = k_drum_kit_presets[k][3][3];
+    synth->bass.wave_blend    = k_bass_kit_extra[k][0];
+    synth->bass.accent_param  = k_bass_kit_extra[k][1];
+    synth->bass.drive_param   = k_bass_kit_extra[k][2];
+    update_bass_coeffs(&synth->bass);
 }
 
 void sp1_drum_voices_init(sp1_drum_synth_t *synth) {
@@ -967,12 +1089,16 @@ void sp1_drum_voices_init(sp1_drum_synth_t *synth) {
     synth->hat.rng = 0xA5A55A5AU;
     sp1_svf_reset(&synth->hat.hp_svf);
 
+    sp1_svf_reset(&synth->bass.svf);
+    synth->bass.current_freq_hz = 55.0f;
+    synth->bass.target_freq_hz = 55.0f;
+
     sp1_drum_voices_load_kit(synth, 0U);
     synth->kick.pitch_span_hz = synth->kick.pitch_span_base_hz;
 
     /* Default Channel Strip: unity level (1.0), centered pan, flat tone bypass,
-     * and selective Dub Delay sends on Snare (0.55) + Perc (0.60), keeping Kick & Hat dry. */
-    static const float k_default_sends[SP1_SEQ_NUM_TRACKS] = { 0.0f, 0.55f, 0.0f, 0.60f };
+     * and selective Dub Delay sends on Snare (0.55) + subtle 303 Bass (0.25), keeping Kick & Hat dry. */
+    static const float k_default_sends[SP1_SEQ_NUM_TRACKS] = { 0.0f, 0.55f, 0.0f, 0.25f };
     for (uint8_t t = 0U; t < SP1_SEQ_NUM_TRACKS; ++t) {
         synth->strips[t].level_gain = 1.0f;
         synth->strips[t].pan_l = 1.0f;
@@ -1031,13 +1157,37 @@ void sp1_drum_voices_set_hat_decay(sp1_drum_synth_t *synth,
     update_hat_coeffs(&synth->hat);
 }
 
-void sp1_drum_voices_set_perc_timbre(sp1_drum_synth_t *synth,
-                                     float timbre_0_to_1) {
+void sp1_drum_voices_set_bass_cutoff(sp1_drum_synth_t *synth,
+                                     float cutoff_0_to_1) {
     if (synth == NULL) {
         return;
     }
-    synth->perc.timbre_morph = clamp01(timbre_0_to_1);
-    update_perc_coeffs(&synth->perc);
+    synth->bass.cutoff_param = clamp01(cutoff_0_to_1);
+}
+
+void sp1_drum_voices_set_perc_timbre(sp1_drum_synth_t *synth,
+                                     float timbre_0_to_1) {
+    sp1_drum_voices_set_bass_cutoff(synth, timbre_0_to_1);
+}
+
+void sp1_drum_voices_set_bass_extra(sp1_drum_synth_t *synth,
+                                    float wave_blend_0_to_1,
+                                    float accent_amt_0_to_1,
+                                    float drive_0_to_1) {
+    if (synth == NULL) {
+        return;
+    }
+    synth->bass.wave_blend = clamp01(wave_blend_0_to_1);
+    synth->bass.accent_param = clamp01(accent_amt_0_to_1);
+    synth->bass.drive_param = clamp01(drive_0_to_1);
+}
+
+void sp1_drum_voices_release_bass(sp1_drum_synth_t *synth) {
+    if (synth == NULL) {
+        return;
+    }
+    synth->bass.gate_open = false;
+    synth->bass.gate_frames_rem = 0U;
 }
 
 void sp1_drum_voices_set_voice_param(sp1_drum_synth_t *synth,
@@ -1075,11 +1225,11 @@ void sp1_drum_voices_set_voice_param(sp1_drum_synth_t *synth,
         update_hat_coeffs(&synth->hat);
         break;
     case 3U:
-        if (param_idx == 0U) { synth->perc.pitch_param = c; }
-        else if (param_idx == 1U) { synth->perc.ratio_param = c; }
-        else if (param_idx == 2U) { synth->perc.decay_param = c; }
-        else { synth->perc.timbre_morph = c; }
-        update_perc_coeffs(&synth->perc);
+        if (param_idx == 0U) { synth->bass.cutoff_param = c; }
+        else if (param_idx == 1U) { synth->bass.res_param = c; }
+        else if (param_idx == 2U) { synth->bass.env_mod_param = c; }
+        else { synth->bass.decay_param = c; }
+        update_bass_coeffs(&synth->bass);
         break;
     default:
         break;
@@ -1109,10 +1259,10 @@ float sp1_drum_voices_get_voice_param(const sp1_drum_synth_t *synth,
         if (param_idx == 2U) { return synth->hat.cutoff_param; }
         return synth->hat.noise_mix_param;
     case 3U:
-        if (param_idx == 0U) { return synth->perc.pitch_param; }
-        if (param_idx == 1U) { return synth->perc.ratio_param; }
-        if (param_idx == 2U) { return synth->perc.decay_param; }
-        return synth->perc.timbre_morph;
+        if (param_idx == 0U) { return synth->bass.cutoff_param; }
+        if (param_idx == 1U) { return synth->bass.res_param; }
+        if (param_idx == 2U) { return synth->bass.env_mod_param; }
+        return synth->bass.decay_param;
     default:
         return 0.5f;
     }
@@ -1279,6 +1429,47 @@ bool sp1_drum_voices_is_siren_active(const sp1_drum_synth_t *synth) {
     return (synth != NULL) ? (synth->siren.gate || synth->siren.active) : false;
 }
 
+void sp1_drum_voices_trigger_bass(sp1_drum_synth_t *synth,
+                                  uint8_t midi_note,
+                                  uint8_t velocity,
+                                  bool accent,
+                                  bool slide,
+                                  uint32_t gate_frames) {
+    if (synth == NULL || velocity == 0U) {
+        return;
+    }
+
+    sp1_bass303_voice_t *b = &synth->bass;
+    const float vel_norm = (float)(velocity & 0x7FU) * SP1_DSP_INV_127;
+    const float next_hz = midi_note_to_hz(midi_note);
+    const bool legato_slide = slide && b->active && b->amp_env > 0.05f;
+
+    b->target_freq_hz = next_hz;
+    if (!legato_slide) {
+        /* Non-slide: snap pitch immediately and retrigger filter/accent envelopes
+         * without hard-resetting oscillator phase or filter state (click-free!). */
+        b->current_freq_hz = next_hz;
+        b->filter_env = 1.0f;
+        b->accent_env = accent ? (0.35f + (0.65f * b->accent_param)) : 0.0f;
+        b->accented = accent;
+    } else {
+        /* Slide: glide smoothly from current_freq_hz -> target_freq_hz, keep gate open;
+         * gently refresh accent if the slid-to step is accented. */
+        if (accent) {
+            const float target_acc = 0.35f + (0.65f * b->accent_param);
+            if (target_acc > b->accent_env) {
+                b->accent_env = target_acc;
+            }
+            b->accented = true;
+        }
+    }
+
+    b->velocity_gain = vel_norm * (accent ? 0.56f : 0.46f);
+    b->gate_frames_rem = (gate_frames >= 96U) ? gate_frames : 3600U;
+    b->gate_open = true;
+    b->active = true;
+}
+
 void sp1_drum_voices_trigger(sp1_drum_synth_t *synth,
                              uint8_t track,
                              uint8_t velocity,
@@ -1302,10 +1493,14 @@ void sp1_drum_voices_trigger(sp1_drum_synth_t *synth,
         k->velocity_gain = gain * 0.72f;
         k->active = true;
 
-        /* Subtle Kick side-chain ducking on the Dub Siren (~-5 dB, ~90 ms recovery) */
+        /* Automatic Kick side-chain ducking on Dub Siren (~-5 dB, ~90 ms) and
+         * Track 4 303 Bass (~-5 dB, ~80 ms) so Kick punches cleanly through sub-bass. */
         const float duck_target = clamp01(vel_norm * (accent ? 1.0f : 0.85f));
         if (duck_target > synth->siren.duck_env) {
             synth->siren.duck_env = duck_target;
+        }
+        if (duck_target > synth->bass.kick_duck_env) {
+            synth->bass.kick_duck_env = duck_target;
         }
         break;
     }
@@ -1327,16 +1522,8 @@ void sp1_drum_voices_trigger(sp1_drum_synth_t *synth,
         h->active = true;
         break;
     }
-    case 3U: { /* Track 4: 2-Op FM / Wavefold Perc */
-        sp1_perc_voice_t *p = &synth->perc;
-        p->carrier_phase = 0U;
-        p->mod_phase = 0U;
-        p->prev_mod = 0.0f;
-        p->amp_env = 1.0f;
-        p->pitch_env = 1.0f;
-        p->index_env = 1.0f;
-        p->velocity_gain = gain * 0.48f;
-        p->active = true;
+    case 3U: { /* Track 4: 303 Acid Bass (default A1 = 33 when triggered directly) */
+        sp1_drum_voices_trigger_bass(synth, 33U, velocity, accent, false, 4800U);
         break;
     }
     default:
@@ -1368,7 +1555,7 @@ void sp1_drum_voices_render_block(sp1_drum_synth_t *synth,
 
     const bool any_drum = (num_triggers > 0U) ||
                           synth->kick.active || synth->snare.active ||
-                          synth->hat.active || synth->perc.active;
+                          synth->hat.active || synth->bass.active;
     const bool any_siren = synth->siren.gate || synth->siren.active;
     if (!any_drum && !any_siren) {
         return;
@@ -1382,7 +1569,14 @@ void sp1_drum_voices_render_block(sp1_drum_synth_t *synth,
             while (triggers != NULL && next_trig < num_triggers &&
                    triggers[next_trig].block_offset <= cursor) {
                 const sp1_seq_trigger_event_t *ev = &triggers[next_trig];
-                sp1_drum_voices_trigger(synth, ev->track, ev->velocity, ev->accent);
+                if (ev->track == SP1_SEQ_TRACK_BASS) {
+                    const uint8_t note = (ev->midi_note >= SP1_BASS_NOTE_MIN) ? ev->midi_note : 33U;
+                    const uint32_t gate = (ev->gate_frames >= 96U) ? ev->gate_frames : 4800U;
+                    sp1_drum_voices_trigger_bass(
+                        synth, note, ev->velocity, ev->accent, ev->slide, gate);
+                } else {
+                    sp1_drum_voices_trigger(synth, ev->track, ev->velocity, ev->accent);
+                }
                 next_trig++;
             }
 
@@ -1410,8 +1604,8 @@ void sp1_drum_voices_render_block(sp1_drum_synth_t *synth,
                                        out_main_l, out_main_r, out_send_l, out_send_r,
                                        cursor, seg_end);
                 }
-                if (synth->perc.active) {
-                    render_perc_segment(&synth->perc, &synth->strips[3],
+                if (synth->bass.active) {
+                    render_bass_segment(&synth->bass, &synth->strips[3],
                                         out_main_l, out_main_r, out_send_l, out_send_r,
                                         cursor, seg_end);
                 }

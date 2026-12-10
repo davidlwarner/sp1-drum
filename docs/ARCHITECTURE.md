@@ -4,8 +4,8 @@
 
 This firmware transforms the Teenage Engineering Stem Player SP-1 (Nordic nRF52840, 64 MHz Cortex-M4F with FPU, 256 KB SRAM, 1 MB Flash) into a standalone 4-track Euclidean drum machine featuring:
 
-- **Pure C11 Sequencer & Clock Core (`src/core/`):** 4-track Bjorklund Euclidean rhythm generator, pattern/accent state, PWM LED state renderer, and jitter-tolerant 24 PPQN USB-C MIDI clock master/follower sync.
-- **Pure C11 Drum DSP & Performance FX Engine (`src/dsp/`):** 4 synthesized drum voices (Kick, Snare, Hi-Hat, FM/Wavefold Perc) + stereo master FX bus (DJ TPT State-Variable Filter, soft-clip drive, tempo-synced beat-repeat/stutter delay) running at 48 kHz.
+- **Pure C11 Sequencer & Clock Core (`src/core/`):** 4-track Bjorklund Euclidean rhythm generator, Track 4 303-style scale-quantized acid bass sequencer (`bass303_seq.c`), 5-mode UI & PWM LED renderer, and jitter-tolerant 24 PPQN USB-C MIDI clock master/follower sync (Ch 1 drums + Ch 2 melodic 303).
+- **Pure C11 Drum + 303 Bass DSP & Performance FX Engine (`src/dsp/`):** 4 synthesized voices (Kick, Snare/Rim, Hi-Hat, 303 Acid Bass with PolyBLEP Saw/Sq + 18 dB/oct Diode TPT filter + Kick side-chain ducking) + stereo master FX bus running at 48 kHz.
 - **Thin SP-1 Zephyr HAL (`src/hal/`):** Bridges the portable C11 engine to the SP-1's nRF52840 peripherals (I2S0 48 kHz EasyDMA, CS42L42 headphone codec, TAS2505 speaker amp, SAADC analog faders and button ladders, PWM2/PWM3 LEDs, USB-C MIDI 2.0/1.0 UMP).
 - **Host Simulator & Unit Tests (`tests/`):** Compiles `src/core/` and `src/dsp/` natively under x86_64 `gcc` and `clang` (`-std=c11 -Wall -Wextra -Werror`) with zero Zephyr dependencies, enabling offline WAV rendering and deterministic MIDI/clock regression testing without hardware attached.
 

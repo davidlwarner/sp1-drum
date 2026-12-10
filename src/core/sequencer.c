@@ -42,21 +42,45 @@ static uint32_t get_slot32_frames(const sp1_clock_sync_t *clk) {
     return (uint32_t)((slot_q32 + 0x80000000ULL) >> 32U);
 }
 
+static uint8_t track_midi_channel(const sp1_sequencer_t *seq, uint8_t track_idx) {
+    return (track_idx == SP1_SEQ_TRACK_BASS) ? seq->bass_midi_channel : seq->midi_channel;
+}
+
+static uint32_t compute_track_step_frames(const sp1_sequencer_t *seq, uint8_t track_idx) {
+    const uint32_t step_16th = sp1_clock_get_step_frames(&seq->clock);
+    const uint8_t spd = seq->tracks[track_idx].speed;
+    switch (spd) {
+    case (uint8_t)SP1_TRACK_SPEED_DIV4:
+        return step_16th << 2U;
+    case (uint8_t)SP1_TRACK_SPEED_DIV2:
+        return step_16th << 1U;
+    case (uint8_t)SP1_TRACK_SPEED_2X:
+        return (step_16th >> 1U) > 0U ? (step_16th >> 1U) : 48U;
+    case (uint8_t)SP1_TRACK_SPEED_1X:
+    default:
+        return step_16th;
+    }
+}
+
 static void send_track_note_off(sp1_sequencer_t *seq,
-                                sp1_seq_track_t *trk,
+                                uint8_t track_idx,
                                 uint64_t frame) {
+    sp1_seq_track_t *trk = &seq->tracks[track_idx];
     if (!trk->midi_note_active) {
         return;
     }
     const sp1_midi_msg_t off = sp1_midi_msg_note_off(
-        seq->midi_channel, trk->active_midi_note, 0U, sp1_clock_frame_to_us(frame));
+        track_midi_channel(seq, track_idx),
+        trk->active_midi_note,
+        0U,
+        sp1_clock_frame_to_us(frame));
     (void)sp1_hal_midi_send(&off);
     trk->midi_note_active = false;
 }
 
 static void release_all_active_notes(sp1_sequencer_t *seq, uint64_t frame) {
     for (uint8_t t = 0U; t < SP1_SEQ_NUM_TRACKS; ++t) {
-        send_track_note_off(seq, &seq->tracks[t], frame);
+        send_track_note_off(seq, t, frame);
     }
 }
 
@@ -290,7 +314,7 @@ static void drain_pending_auditions(sp1_sequencer_t *seq,
                                     sp1_seq_trigger_event_t *out_triggers,
                                     uint32_t max_triggers,
                                     uint32_t *out_count) {
-    const uint32_t gate_frames = compute_midi_gate_frames(seq);
+    const uint32_t drum_gate_frames = compute_midi_gate_frames(seq);
 
     for (uint8_t t = 0U; t < SP1_SEQ_NUM_TRACKS; ++t) {
         sp1_seq_track_t *trk = &seq->tracks[t];
@@ -300,28 +324,38 @@ static void drain_pending_auditions(sp1_sequencer_t *seq,
         }
         trk->pending_audition_vel = 0U;
 
+        const bool is_bass = (t == SP1_SEQ_TRACK_BASS);
+        const uint8_t note = is_bass ? sp1_bass303_seq_get_root(&seq->bass303) : trk->midi_note;
+        const uint32_t gate_frames =
+            is_bass ? sp1_bass303_seq_compute_gate_frames(
+                          &seq->bass303, compute_track_step_frames(seq, t), false)
+                    : drum_gate_frames;
+
         if (trk->midi_note_active) {
-            send_track_note_off(seq, trk, block_start_frame);
+            send_track_note_off(seq, t, block_start_frame);
         }
         const sp1_midi_msg_t on = sp1_midi_msg_note_on(
-            seq->midi_channel,
-            trk->midi_note,
+            track_midi_channel(seq, t),
+            note,
             vel,
             sp1_clock_frame_to_us(block_start_frame));
         (void)sp1_hal_midi_send(&on);
 
         trk->midi_note_active = true;
-        trk->active_midi_note = trk->midi_note;
+        trk->active_midi_note = note;
         trk->midi_note_off_frame = block_start_frame + (uint64_t)gate_frames;
 
         if (out_triggers != NULL && out_count != NULL && *out_count < max_triggers) {
             sp1_seq_trigger_event_t *dst = &out_triggers[*out_count];
             dst->sample_frame = block_start_frame;
             dst->block_offset = 0U;
+            dst->gate_frames = gate_frames;
             dst->track = t;
             dst->step_index = trk->playhead_step;
             dst->velocity = vel;
+            dst->midi_note = note;
             dst->accent = (vel >= SP1_SEQ_VEL_ACCENT);
+            dst->slide = false;
             (*out_count)++;
         }
     }
@@ -334,7 +368,7 @@ static void drain_events_before(sp1_sequencer_t *seq,
                                 sp1_seq_trigger_event_t *out_triggers,
                                 uint32_t max_triggers,
                                 uint32_t *out_count) {
-    const uint32_t gate_frames = compute_midi_gate_frames(seq);
+    const uint32_t drum_gate_frames = compute_midi_gate_frames(seq);
 
     for (;;) {
         uint64_t earliest_frame = limit_frame;
@@ -361,9 +395,10 @@ static void drain_events_before(sp1_sequencer_t *seq,
             break;
         }
 
-        sp1_seq_track_t *trk = &seq->tracks[(uint8_t)best_track];
+        const uint8_t t_idx = (uint8_t)best_track;
+        sp1_seq_track_t *trk = &seq->tracks[t_idx];
         if (best_is_note_off) {
-            send_track_note_off(seq, trk, earliest_frame);
+            send_track_note_off(seq, t_idx, earliest_frame);
             continue;
         }
 
@@ -374,20 +409,51 @@ static void drain_events_before(sp1_sequencer_t *seq,
         }
 
         if (!trk->muted) {
-            if (trk->midi_note_active) {
-                send_track_note_off(seq, trk, sched.fire_frame);
+            const bool is_bass = (t_idx == SP1_SEQ_TRACK_BASS);
+            uint8_t note = trk->midi_note;
+            uint8_t vel = sched.velocity;
+            bool accent = (sched.accent != 0U);
+            bool slide = false;
+            uint32_t gate_frames = drum_gate_frames;
+
+            if (is_bass) {
+                sp1_bass303_note_t bn = { 33U, false, false };
+                sp1_bass303_seq_resolve_step(&seq->bass303, sched.track_step, &bn);
+                note = bn.midi_note;
+                accent = bn.accent;
+                slide = bn.slide;
+                vel = accent ? SP1_SEQ_VEL_ACCENT : SP1_SEQ_VEL_NORMAL;
+                gate_frames = sp1_bass303_seq_compute_gate_frames(
+                    &seq->bass303, compute_track_step_frames(seq, t_idx), slide);
             }
 
-            const sp1_midi_msg_t on = sp1_midi_msg_note_on(
-                seq->midi_channel,
-                trk->midi_note,
-                sched.velocity,
-                sp1_clock_frame_to_us(sched.fire_frame));
-            (void)sp1_hal_midi_send(&on);
+            const uint8_t ch = track_midi_channel(seq, t_idx);
+            const uint32_t ts_us = sp1_clock_frame_to_us(sched.fire_frame);
 
-            trk->midi_note_active = true;
-            trk->active_midi_note = trk->midi_note;
-            trk->midi_note_off_frame = sched.fire_frame + (uint64_t)gate_frames;
+            if (is_bass && slide && trk->midi_note_active) {
+                /* Legato Slide MIDI: send Note-On (new pitch) BEFORE Note-Off (old pitch). */
+                if (note != trk->active_midi_note) {
+                    const uint8_t prev_note = trk->active_midi_note;
+                    const sp1_midi_msg_t on = sp1_midi_msg_note_on(ch, note, vel, ts_us);
+                    (void)sp1_hal_midi_send(&on);
+                    const sp1_midi_msg_t off = sp1_midi_msg_note_off(ch, prev_note, 0U, ts_us);
+                    (void)sp1_hal_midi_send(&off);
+                    trk->active_midi_note = note;
+                }
+                trk->midi_note_active = true;
+                trk->midi_note_off_frame = sched.fire_frame + (uint64_t)gate_frames;
+            } else {
+                if (trk->midi_note_active) {
+                    send_track_note_off(seq, t_idx, sched.fire_frame);
+                }
+
+                const sp1_midi_msg_t on = sp1_midi_msg_note_on(ch, note, vel, ts_us);
+                (void)sp1_hal_midi_send(&on);
+
+                trk->midi_note_active = true;
+                trk->active_midi_note = note;
+                trk->midi_note_off_frame = sched.fire_frame + (uint64_t)gate_frames;
+            }
 
             if (out_triggers != NULL && out_count != NULL && *out_count < max_triggers) {
                 uint32_t offset = 0U;
@@ -401,10 +467,13 @@ static void drain_events_before(sp1_sequencer_t *seq,
                 sp1_seq_trigger_event_t *dst = &out_triggers[*out_count];
                 dst->sample_frame = sched.fire_frame;
                 dst->block_offset = offset;
-                dst->track = (uint8_t)best_track;
+                dst->gate_frames = gate_frames;
+                dst->track = t_idx;
                 dst->step_index = sched.track_step;
-                dst->velocity = sched.velocity;
-                dst->accent = (sched.accent != 0U);
+                dst->velocity = vel;
+                dst->midi_note = note;
+                dst->accent = accent;
+                dst->slide = slide;
                 (*out_count)++;
             }
         }
@@ -593,8 +662,10 @@ void sp1_seq_init(sp1_sequencer_t *seq) {
 
     memset(seq, 0, sizeof(*seq));
     sp1_clock_init(&seq->clock);
+    sp1_bass303_seq_init(&seq->bass303);
 
-    seq->midi_channel = 0U; /* 0x90 / 0x80 */
+    seq->midi_channel = 0U; /* Channel 1 (0x90 / 0x80) for Drums (Tracks 1..3) */
+    seq->bass_midi_channel = SP1_SEQ_BASS_MIDI_CHANNEL; /* Channel 2 (0x91 / 0x81) for 303 Bass */
     seq->prob_rng = 0x6D2B79F5U;
     sp1_seq_set_swing(seq, SP1_SEQ_SWING_DEFAULT);
 
@@ -602,7 +673,7 @@ void sp1_seq_init(sp1_sequencer_t *seq) {
     sp1_euclid_pattern_set(&seq->tracks[0].pattern, 4U, 16U, 0U);  /* Kick: four-on-floor */
     sp1_euclid_pattern_set(&seq->tracks[1].pattern, 2U, 16U, 4U);  /* Snare: 2 & 4 backbeat */
     sp1_euclid_pattern_set(&seq->tracks[2].pattern, 8U, 16U, 0U);  /* Hat: 8th notes */
-    sp1_euclid_pattern_set(&seq->tracks[3].pattern, 5U, 16U, 0U);  /* Perc: E(5,16) */
+    sp1_euclid_pattern_set(&seq->tracks[3].pattern, 9U, 16U, 0U);  /* 303 Bass: groovy E(9,16) */
 
     for (uint8_t t = 0U; t < SP1_SEQ_NUM_TRACKS; ++t) {
         seq->tracks[t].midi_note = k_default_gm_notes[t];
@@ -694,6 +765,17 @@ void sp1_seq_set_midi_channel(sp1_sequencer_t *seq, uint8_t channel_0_to_15) {
     if (next_ch != seq->midi_channel) {
         release_all_active_notes(seq, seq->clock.current_frame);
         seq->midi_channel = next_ch;
+    }
+}
+
+void sp1_seq_set_bass_midi_channel(sp1_sequencer_t *seq, uint8_t channel_0_to_15) {
+    if (seq == NULL) {
+        return;
+    }
+    const uint8_t next_ch = (uint8_t)(channel_0_to_15 & 0x0FU);
+    if (next_ch != seq->bass_midi_channel) {
+        send_track_note_off(seq, SP1_SEQ_TRACK_BASS, seq->clock.current_frame);
+        seq->bass_midi_channel = next_ch;
     }
 }
 
@@ -856,6 +938,76 @@ const sp1_euclid_pattern_t *sp1_seq_get_track_pattern(const sp1_sequencer_t *seq
         return NULL;
     }
     return &seq->tracks[track].pattern;
+}
+
+sp1_bass303_seq_t *sp1_seq_bass(sp1_sequencer_t *seq) {
+    return (seq != NULL) ? &seq->bass303 : NULL;
+}
+
+const sp1_bass303_seq_t *sp1_seq_bass_const(const sp1_sequencer_t *seq) {
+    return (seq != NULL) ? &seq->bass303 : NULL;
+}
+
+void sp1_seq_bass_load_kit_preset(sp1_sequencer_t *seq, uint8_t kit_idx) {
+    if (seq != NULL) {
+        sp1_bass303_seq_load_kit_preset(&seq->bass303, kit_idx);
+    }
+}
+
+void sp1_seq_bass_mutate(sp1_sequencer_t *seq) {
+    if (seq != NULL) {
+        sp1_bass303_seq_mutate(&seq->bass303);
+    }
+}
+
+void sp1_seq_bass_regenerate(sp1_sequencer_t *seq) {
+    if (seq != NULL) {
+        sp1_bass303_seq_regenerate(&seq->bass303);
+    }
+}
+
+void sp1_seq_bass_set_root(sp1_sequencer_t *seq, uint8_t midi_root) {
+    if (seq != NULL) {
+        sp1_bass303_seq_set_root(&seq->bass303, midi_root);
+    }
+}
+
+void sp1_seq_bass_transpose(sp1_sequencer_t *seq, int8_t semitones) {
+    if (seq != NULL) {
+        sp1_bass303_seq_transpose(&seq->bass303, semitones);
+    }
+}
+
+uint8_t sp1_seq_bass_get_root(const sp1_sequencer_t *seq) {
+    return (seq != NULL) ? sp1_bass303_seq_get_root(&seq->bass303) : 33U;
+}
+
+void sp1_seq_bass_set_scale(sp1_sequencer_t *seq, uint8_t scale_idx) {
+    if (seq != NULL) {
+        sp1_bass303_seq_set_scale(&seq->bass303, scale_idx);
+    }
+}
+
+uint8_t sp1_seq_bass_get_scale(const sp1_sequencer_t *seq) {
+    return (seq != NULL) ? sp1_bass303_seq_get_scale(&seq->bass303) : 0U;
+}
+
+void sp1_seq_bass_set_octave_spread(sp1_sequencer_t *seq, float spread_0_to_1) {
+    if (seq != NULL) {
+        sp1_bass303_seq_set_octave_spread(&seq->bass303, spread_0_to_1);
+    }
+}
+
+void sp1_seq_bass_set_density(sp1_sequencer_t *seq, float density_0_to_1) {
+    if (seq != NULL) {
+        sp1_bass303_seq_set_density(&seq->bass303, density_0_to_1);
+    }
+}
+
+void sp1_seq_bass_set_gate_len(sp1_sequencer_t *seq, float gate_0_to_1) {
+    if (seq != NULL) {
+        sp1_bass303_seq_set_gate_len(&seq->bass303, gate_0_to_1);
+    }
 }
 
 sp1_clock_sync_t *sp1_seq_clock(sp1_sequencer_t *seq) {

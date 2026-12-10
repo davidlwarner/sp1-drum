@@ -138,9 +138,13 @@ static void sp1_audio_render_cb(int16_t *interleaved_stereo,
         const bool usb_present = (pwr_w & (1U << 9U)) != 0U;
         sp1_ui_mapper_set_power_state(&g_ui_mapper, batt_norm, charging, usb_present);
 
+        const bool was_running = sp1_seq_is_running(&g_sequencer);
         sp1_controls_snapshot_t snap{};
         sp1_hal_controls_poll(&snap);
         sp1_ui_mapper_update(&g_ui_mapper, &g_sequencer, &snap);
+        if (was_running && !sp1_seq_is_running(&g_sequencer)) {
+            sp1_drum_voices_release_bass(&g_drum_synth);
+        }
 
         const sp1_ui_dsp_params_t *dsp = sp1_ui_mapper_get_dsp_params(&g_ui_mapper);
         if (dsp != nullptr) {
@@ -160,6 +164,10 @@ static void sp1_audio_render_cb(int16_t *interleaved_stereo,
                                               dsp->track_delay_send[t],
                                               dsp->track_tone[t]);
             }
+            sp1_drum_voices_set_bass_extra(&g_drum_synth,
+                                           dsp->bass_wave_blend,
+                                           dsp->bass_accent_amt,
+                                           dsp->bass_drive);
 
             sp1_siren_config_t siren_cfg{};
             siren_cfg.gate = dsp->siren_gate;
