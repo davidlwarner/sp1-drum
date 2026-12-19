@@ -72,6 +72,9 @@ struct AppMachine {
 
     // Last logged sequencer running state for edge-triggered serial diagnostics
     bool prev_seq_running = false;
+
+    // Deadline-compensated 50 Hz control loop timestamp (reset in running_entry)
+    int64_t next_tick_ms = 0;
 };
 
 extern const smf_state app_states[STATE_COUNT];

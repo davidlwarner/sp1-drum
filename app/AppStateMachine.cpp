@@ -198,6 +198,8 @@ static smf_state_result idle_run(void* o) {
 
 static void running_entry(void* o) {
     auto& m = smf::ctx<AppMachine>(o);
+    m.next_tick_ms = 0;
+    sp1_hal_leds_all_off();
     const bool initial_fn_down =
         m.fn_was_pressed || (m.power != nullptr && m.power->function_button_pressed());
     sp1_ui_power_hold_init(&m.power_hold, initial_fn_down);
@@ -438,7 +440,22 @@ static smf_state_result running_run(void* o) {
     }
 
     core::reset_breadcrumbs::mark_control_phase(0x07U);
-    k_sleep(K_MSEC(kPollCadenceMs));
+    const int64_t now_ms = k_uptime_get();
+    if (m.next_tick_ms == 0 ||
+        (now_ms - m.next_tick_ms) > (kPollCadenceMs * 2) ||
+        (m.next_tick_ms - now_ms) > kPollCadenceMs) {
+        m.next_tick_ms = now_ms + kPollCadenceMs;
+    } else {
+        m.next_tick_ms += kPollCadenceMs;
+    }
+    int64_t sleep_ms = m.next_tick_ms - now_ms;
+    if (sleep_ms > kPollCadenceMs) {
+        sleep_ms = kPollCadenceMs;
+    }
+    if (sleep_ms < 1) {
+        sleep_ms = 1;
+    }
+    k_sleep(K_MSEC(static_cast<int32_t>(sleep_ms)));
     return SMF_EVENT_HANDLED;
 }
 

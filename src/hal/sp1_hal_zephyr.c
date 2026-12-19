@@ -450,28 +450,47 @@ void sp1_hal_controls_poll(sp1_controls_snapshot_t *out_snapshot) {
     }
 }
 
-static void sp1_pwm_apply(const struct pwm_dt_spec *spec, uint8_t brightness) {
+static bool sp1_pwm_apply(const struct pwm_dt_spec *spec, uint8_t brightness) {
     if (spec == NULL || !pwm_is_ready_dt(spec)) {
-        return;
+        return false;
     }
     const uint32_t pulse = (spec->period * (uint32_t)brightness) / 255U;
-    (void)pwm_set_pulse_dt(spec, pulse);
+    return pwm_set_pulse_dt(spec, pulse) == 0;
 }
+
+static uint8_t g_last_pwm_track[SP1_NUM_TRACK_LEDS];
+static uint8_t g_last_pwm_play[SP1_NUM_PLAY_LEDS];
+static uint8_t g_pwm_track_valid = 0U; /* bitmask for track[0..3] */
+static uint8_t g_pwm_play_valid = 0U;  /* bitmask for play[0..3] */
 
 void sp1_hal_leds_set_frame(const sp1_led_frame_t *frame) {
     if (frame == NULL) {
         return;
     }
     for (uint32_t i = 0U; i < SP1_NUM_TRACK_LEDS; ++i) {
-        sp1_pwm_apply(&g_track_leds[i], frame->track[i]);
+        const uint8_t bit = (uint8_t)(1U << i);
+        if ((g_pwm_track_valid & bit) == 0U || frame->track[i] != g_last_pwm_track[i]) {
+            if (sp1_pwm_apply(&g_track_leds[i], frame->track[i])) {
+                g_last_pwm_track[i] = frame->track[i];
+                g_pwm_track_valid |= bit;
+            }
+        }
     }
     for (uint32_t i = 0U; i < SP1_NUM_PLAY_LEDS; ++i) {
-        sp1_pwm_apply(&g_play_leds[i], frame->play[i]);
+        const uint8_t bit = (uint8_t)(1U << i);
+        if ((g_pwm_play_valid & bit) == 0U || frame->play[i] != g_last_pwm_play[i]) {
+            if (sp1_pwm_apply(&g_play_leds[i], frame->play[i])) {
+                g_last_pwm_play[i] = frame->play[i];
+                g_pwm_play_valid |= bit;
+            }
+        }
     }
 }
 
 void sp1_hal_leds_all_off(void) {
     const sp1_led_frame_t off = { { 0U, 0U, 0U, 0U }, { 0U, 0U, 0U, 0U } };
+    g_pwm_track_valid = 0U;
+    g_pwm_play_valid = 0U;
     sp1_hal_leds_set_frame(&off);
 }
 
