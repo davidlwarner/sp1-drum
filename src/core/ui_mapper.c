@@ -489,6 +489,7 @@ void sp1_ui_mapper_update_ex(sp1_ui_mapper_t *ui,
     if (!ui->initialized) {
         ui->initialized = true;
         ui->prev_held_track = (!play_held && !fn_held) ? resolve_held_track(down) : -1;
+        latch_faders(ui, snap);
     }
 
     /* 1. Standalone Master Volume Buttons (Vol- / Vol+):

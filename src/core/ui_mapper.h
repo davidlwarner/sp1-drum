@@ -49,8 +49,8 @@ extern "C" {
 #define SP1_UI_BIPOLAR_DEADZONE_LOW     0.45f
 #define SP1_UI_BIPOLAR_DEADZONE_HIGH    0.55f
 
-/* Fader engagement delta after mode/track transitions (2x hardware 8-LSB SAADC deadband) */
-#define SP1_UI_FADER_ENGAGE_DELTA       16
+/* Fader engagement delta after mode/track/boot latch (~1.6% of 4080 range to reject SAADC jitter) */
+#define SP1_UI_FADER_ENGAGE_DELTA       64
 
 /* Gesture & LED display timing constants (milliseconds) */
 #define SP1_UI_FN_SIREN_HOLD_MS         200U    /* >= 200 ms Function hold while playing = Siren */

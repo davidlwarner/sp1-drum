@@ -579,6 +579,9 @@ static smf_state_result deep_sleep_run(void* o) {
     if (wake_ready) {
         LOG_INF("SP-1 Drum Machine: Function held 1.5 s — waking from soft-off standby");
         (void)sp1_hal_controls_init();
+        if (m.ui != nullptr) {
+            m.ui->initialized = false;
+        }
         sp1_hal_audio_set_mute(false);
         m.soft_off_standby = false;
         m.runtime_started = false;

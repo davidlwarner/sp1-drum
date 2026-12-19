@@ -744,6 +744,69 @@ static void test_function_power_hold_release_bounce_debounce(void) {
     TEST_ASSERT_EQ_U32(3000U, hold.hold_elapsed_ms);
 }
 
+static void test_boot_latch_and_engage_delta(void) {
+    init_silent_hal();
+
+    /* Simulate non-zero physical slider positions already present before first UI tick. */
+    sp1_hal_controls_on_fader_raw(0U, 2000);
+    sp1_hal_controls_on_fader_raw(1U, 3000);
+    sp1_hal_controls_on_fader_raw(2U, 1000);
+    sp1_hal_controls_on_fader_raw(3U, 4000);
+
+    sp1_sequencer_t seq;
+    sp1_ui_mapper_t ui;
+    sp1_seq_init(&seq);
+    sp1_ui_mapper_init(&ui);
+
+    uint8_t init_pulses[SP1_SEQ_NUM_TRACKS];
+    for (uint8_t t = 0U; t < SP1_SEQ_NUM_TRACKS; ++t) {
+        const sp1_euclid_pattern_t *pat = sp1_seq_get_track_pattern(&seq, t);
+        init_pulses[t] = pat->pulses;
+    }
+
+    /* First tick must latch initial fader positions without overwriting patterns or showing a meter. */
+    poll_and_update(&ui, &seq);
+    TEST_ASSERT_EQ_INT(0, sp1_ui_mapper_focused_track(&ui));
+    TEST_ASSERT_EQ_INT(SP1_LED_METER_NONE, ui.meter_style);
+    TEST_ASSERT_EQ_U32(0U, ui.meter_ms);
+    for (uint8_t t = 0U; t < SP1_SEQ_NUM_TRACKS; ++t) {
+        TEST_ASSERT_EQ_INT(init_pulses[t], sp1_seq_get_track_pattern(&seq, t)->pulses);
+    }
+
+    /* Jitter smaller than SP1_UI_FADER_ENGAGE_DELTA (64) must NOT engage or fire a meter. */
+    sp1_hal_controls_on_fader_raw(1U, 3000 + (SP1_UI_FADER_ENGAGE_DELTA - 8));
+    poll_and_update(&ui, &seq);
+    TEST_ASSERT(!ui.fader_engaged[1]);
+    TEST_ASSERT_EQ_INT(SP1_LED_METER_NONE, ui.meter_style);
+    TEST_ASSERT_EQ_U32(0U, ui.meter_ms);
+    TEST_ASSERT_EQ_INT(init_pulses[1], sp1_seq_get_track_pattern(&seq, 1U)->pulses);
+
+    /* Intentional move >= SP1_UI_FADER_ENGAGE_DELTA MUST engage and show the BASE2 meter. */
+    sp1_hal_controls_on_fader_raw(1U, 3000 + SP1_UI_FADER_ENGAGE_DELTA + 8);
+    poll_and_update(&ui, &seq);
+    TEST_ASSERT(ui.fader_engaged[1]);
+    TEST_ASSERT_EQ_INT(SP1_LED_METER_BASE2, ui.meter_style);
+    TEST_ASSERT(ui.meter_ms > 0U);
+    TEST_ASSERT_EQ_INT(1, sp1_ui_mapper_focused_track(&ui));
+
+    /* Mode change must re-latch and reject < 64 LSB jitter on the new page's parameters. */
+    press_and_release(&ui, &seq, SP1_BTN_FN);
+    TEST_ASSERT_EQ_INT(SP1_UI_MODE_TRACK, sp1_ui_mapper_get_mode(&ui));
+    const float prev_lvl = sp1_ui_mapper_get_dsp_params(&ui)->track_level[0];
+    sp1_hal_controls_on_fader_raw(0U, 2000 - (SP1_UI_FADER_ENGAGE_DELTA - 8));
+    poll_and_update(&ui, &seq);
+    TEST_ASSERT(!ui.fader_engaged[0]);
+    TEST_ASSERT_EQ_U32(0U, ui.meter_ms);
+    TEST_ASSERT_FLOAT_NEAR(prev_lvl, sp1_ui_mapper_get_dsp_params(&ui)->track_level[0], 1e-6f);
+
+    sp1_hal_controls_on_fader_raw(0U, 2000 - (SP1_UI_FADER_ENGAGE_DELTA + 8));
+    poll_and_update(&ui, &seq);
+    TEST_ASSERT(ui.fader_engaged[0]);
+    TEST_ASSERT(ui.meter_ms > 0U);
+
+    sp1_hal_shutdown();
+}
+
 int main(void) {
     RUN_TEST(test_four_led_widget_primitives);
     RUN_TEST(test_mode_cycling_toast_volume_hud_and_battery_side_leds);
@@ -755,5 +818,6 @@ int main(void) {
     RUN_TEST(test_play_shift_chord_hardware_safety);
     RUN_TEST(test_play_start_stop_and_ain1_ladder_volume_resilience);
     RUN_TEST(test_function_power_hold_release_bounce_debounce);
+    RUN_TEST(test_boot_latch_and_engage_delta);
     return sp1_test_summary();
 }

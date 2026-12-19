@@ -329,6 +329,10 @@ static int32_t g_battery_mv_latest = 4100;
 static int8_t g_prev_ain0_btn = -1;
 static int8_t g_prev_ain1_btn = -1;
 
+#if defined(NRF_SAADC)
+static void sp1_saadc_scan_7ch(void);
+#endif
+
 int sp1_hal_controls_init(void) {
 #if defined(NRF_P1)
     /* Ensure P1.10 (BTN_COM) rail powering both resistor ladders and 4 faders is driven high. */
@@ -352,6 +356,11 @@ int sp1_hal_controls_init(void) {
     g_prev_ain0_btn = -1;
     g_prev_ain1_btn = -1;
     k_spin_unlock(&g_controls_lock, key);
+#if defined(NRF_SAADC)
+    /* Seed real physical fader positions before the audio thread runs its first UI latch. */
+    k_busy_wait(100);
+    sp1_saadc_scan_7ch();
+#endif
     return 0;
 }
 
