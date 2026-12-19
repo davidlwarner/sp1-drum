@@ -327,6 +327,17 @@ static SP1_FX_NOINLINE void process_block_normal_fast(sp1_master_fx_t *fx,
     const float master_drive = fx->master_drive;
 
     if (!run_delay) {
+        if (!block_has_send_energy(in_main_l, in_main_r, num_frames)) {
+            memset(out_interleaved_pcm, 0, (size_t)num_frames * 2U * sizeof(int16_t));
+            for (uint32_t i = 0U; i < num_frames; ++i) {
+                const uint32_t w_idx = stut_wpos << 1U;
+                stutter_buf[w_idx] = 0;
+                stutter_buf[w_idx + 1U] = 0;
+                stut_wpos = (stut_wpos + 1U) & SP1_FX_STUTTER_MASK;
+            }
+            fx->stutter_write_pos = stut_wpos;
+            return;
+        }
         for (uint32_t i = 0U; i < num_frames; ++i) {
             const float sig_l = in_main_l[i];
             const float sig_r = in_main_r[i];
