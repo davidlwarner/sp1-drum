@@ -99,6 +99,17 @@ static uint16_t g_latched_released_buttons = 0U;
 static struct k_spinlock g_cycle_stats_lock;
 static sp1_audio_cycle_stats_t g_audio_cycle_stats;
 
+/* Static RAM: lightweight Zephyr diagnostic counters (read by `perf` shell cmd & heartbeat) */
+static uint32_t g_diag_slab_timeouts = 0U;
+static uint32_t g_diag_i2s_eio = 0U;
+static uint32_t g_diag_i2s_other_err = 0U;
+static uint32_t g_diag_over_100pct = 0U;
+static uint32_t g_diag_win_max_cyc_96 = 0U;
+static uint32_t g_diag_max_write_gap_cyc = 0U;
+static uint32_t g_diag_saadc_max_us = 0U;
+static uint32_t g_diag_saadc_timeouts = 0U;
+static uint32_t g_diag_saadc_scans = 0U;
+
 static sp1_audio_render_cb_t g_audio_cb = NULL;
 static void *g_audio_ctx = NULL;
 static uint32_t g_audio_running_flag = 0U;
@@ -133,8 +144,10 @@ static inline void sp1_dwt_cyccnt_init(void) {
     volatile uint32_t *const dwt_ctrl = (volatile uint32_t *)0xE0001000UL;
     volatile uint32_t *const dwt_cyccnt = (volatile uint32_t *)0xE0001004UL;
     *demcr |= (1UL << 24U);
-    *dwt_cyccnt = 0UL;
-    *dwt_ctrl |= 1UL;
+    if ((*dwt_ctrl & 1UL) == 0UL) {
+        *dwt_cyccnt = 0UL;
+        *dwt_ctrl |= 1UL;
+    }
 #endif
 }
 
@@ -186,13 +199,17 @@ static void sp1_audio_thread_entry(void *p1, void *p2, void *p3) {
     uint32_t consecutive_write_fails = 0U;
     uint32_t recovery_count = 0U;
     int64_t last_recovery_log_ms = -10000;
+    uint32_t prev_write_cyc = 0U;
+    bool have_prev_write_cyc = false;
 
     while (__atomic_load_n(&g_audio_running_flag, __ATOMIC_ACQUIRE) != 0U) {
         void *dma_block = NULL;
         if (k_mem_slab_alloc(&g_i2s_tx_slab, &dma_block, K_MSEC(50)) != 0) {
             k_spinlock_key_t key = k_spin_lock(&g_cycle_stats_lock);
             g_audio_cycle_stats.underrun_count += 1U;
+            g_diag_slab_timeouts += 1U;
             k_spin_unlock(&g_cycle_stats_lock, key);
+            have_prev_write_cyc = false;
             continue;
         }
 
@@ -214,17 +231,44 @@ static void sp1_audio_thread_entry(void *p1, void *p2, void *p3) {
         const uint32_t cyc_elapsed = sp1_dwt_cyccnt_read() - cyc_start;
         const uint32_t cyc_per_96 =
             (uint32_t)(((uint64_t)cyc_elapsed * SP1_AUDIO_BLOCK_FRAMES) / SP1_I2S_DMA_BLOCK_FRAMES);
-        sp1_hal_audio_record_cycles(cyc_per_96);
+        {
+            k_spinlock_key_t key = k_spin_lock(&g_cycle_stats_lock);
+            sp1_audio_cycle_stats_record(&g_audio_cycle_stats, cyc_per_96);
+            if (cyc_per_96 > g_diag_win_max_cyc_96) {
+                g_diag_win_max_cyc_96 = cyc_per_96;
+            }
+            if (cyc_per_96 > SP1_AUDIO_BLOCK_BUDGET_CYCLES) {
+                g_diag_over_100pct += 1U;
+            }
+            k_spin_unlock(&g_cycle_stats_lock, key);
+        }
+
+        const uint32_t write_cyc = sp1_dwt_cyccnt_read();
+        if (have_prev_write_cyc) {
+            const uint32_t gap = write_cyc - prev_write_cyc;
+            if (gap > __atomic_load_n(&g_diag_max_write_gap_cyc, __ATOMIC_RELAXED)) {
+                __atomic_store_n(&g_diag_max_write_gap_cyc, gap, __ATOMIC_RELAXED);
+            }
+        }
+        prev_write_cyc = write_cyc;
+        have_prev_write_cyc = true;
 
         const int write_err = i2s_write(g_i2s_dev, dma_block, SP1_I2S_DMA_BLOCK_BYTES);
         if (write_err < 0) {
             k_mem_slab_free(&g_i2s_tx_slab, dma_block);
             k_spinlock_key_t key = k_spin_lock(&g_cycle_stats_lock);
             g_audio_cycle_stats.underrun_count += 1U;
+            if (write_err == -EIO) {
+                g_diag_i2s_eio += 1U;
+            } else {
+                g_diag_i2s_other_err += 1U;
+            }
             k_spin_unlock(&g_cycle_stats_lock, key);
 
             consecutive_write_fails += 1U;
             if (write_err == -EIO) {
+                /* Avoid poisoning active-loop max_write_gap_us across recovery sleep. */
+                have_prev_write_cyc = false;
                 /* In Zephyr i2s_nrfx, I2S_TRIGGER_DROP transitions ERROR (4) -> READY (1)
                  * and triggers NRF_I2S->TASKS_STOP. Always wait 5 ms for the asynchronous
                  * EVENTS_STOPPED ISR (nrfx_i2s_uninit + last_tx_buffer free) to complete
@@ -875,6 +919,7 @@ void sp1_hal_audio_shutdown(void) {
 /* ── Top-Level HAL Lifecycle & Monotonic Time ────────────────────────────── */
 
 int sp1_hal_init(void) {
+    sp1_dwt_cyccnt_init();
     int err = sp1_hal_controls_init();
     if (err < 0) {
         return err;
@@ -983,6 +1028,7 @@ static void sp1_saadc_scan_7ch(void) {
         (SAADC_CH_CONFIG_BURST_Disabled << SAADC_CH_CONFIG_BURST_Pos);
 
     int16_t buf[7] = { 0 };
+    const uint32_t saadc_t0 = sp1_dwt_cyccnt_read();
 
     NRF_SAADC->ENABLE = 0U;
     NRF_SAADC->INTENCLR = 0xFFFFFFFFUL;
@@ -1016,6 +1062,23 @@ static void sp1_saadc_scan_7ch(void) {
     (void)sp1_saadc_wait_event(&NRF_SAADC->EVENTS_STOPPED, 500U);
     NRF_SAADC->ENABLE = 0U;
 
+    const uint32_t saadc_cyc = sp1_dwt_cyccnt_read() - saadc_t0;
+#if defined(__ARM_ARCH_7EM__)
+    const uint32_t saadc_us = saadc_cyc / (SP1_AUDIO_CPU_HZ / 1000000U);
+#else
+    const uint32_t saadc_us = k_cyc_to_us_floor32(saadc_cyc);
+#endif
+    {
+        k_spinlock_key_t key = k_spin_lock(&g_cycle_stats_lock);
+        g_diag_saadc_scans += 1U;
+        if (saadc_us > g_diag_saadc_max_us) {
+            g_diag_saadc_max_us = saadc_us;
+        }
+        if (!ended) {
+            g_diag_saadc_timeouts += 1U;
+        }
+        k_spin_unlock(&g_cycle_stats_lock, key);
+    }
     if (!ended) {
         return;
     }
@@ -1075,4 +1138,68 @@ void sp1_hal_service_background(void) {
     sp1_saadc_scan_7ch();
 #endif
     sp1_hal_midi_flush_tx();
+}
+
+void sp1_hal_zephyr_get_diag(uint32_t *slab_timeouts,
+                             uint32_t *i2s_eio,
+                             uint32_t *i2s_other_err,
+                             uint32_t *over_100pct,
+                             uint32_t *win_max_cyc_96,
+                             uint32_t *max_write_gap_us,
+                             uint32_t *saadc_max_us,
+                             uint32_t *saadc_timeouts,
+                             uint32_t *saadc_scans,
+                             bool clear_win_max) {
+    k_spinlock_key_t key = k_spin_lock(&g_cycle_stats_lock);
+    if (slab_timeouts != NULL) {
+        *slab_timeouts = g_diag_slab_timeouts;
+    }
+    if (i2s_eio != NULL) {
+        *i2s_eio = g_diag_i2s_eio;
+    }
+    if (i2s_other_err != NULL) {
+        *i2s_other_err = g_diag_i2s_other_err;
+    }
+    if (over_100pct != NULL) {
+        *over_100pct = g_diag_over_100pct;
+    }
+    if (win_max_cyc_96 != NULL) {
+        *win_max_cyc_96 = g_diag_win_max_cyc_96;
+    }
+    if (clear_win_max) {
+        g_diag_win_max_cyc_96 = 0U;
+    }
+    if (saadc_max_us != NULL) {
+        *saadc_max_us = g_diag_saadc_max_us;
+    }
+    if (saadc_timeouts != NULL) {
+        *saadc_timeouts = g_diag_saadc_timeouts;
+    }
+    if (saadc_scans != NULL) {
+        *saadc_scans = g_diag_saadc_scans;
+    }
+    k_spin_unlock(&g_cycle_stats_lock, key);
+
+    if (max_write_gap_us != NULL) {
+        const uint32_t gap_cyc = __atomic_load_n(&g_diag_max_write_gap_cyc, __ATOMIC_RELAXED);
+#if defined(__ARM_ARCH_7EM__)
+        *max_write_gap_us = gap_cyc / (SP1_AUDIO_CPU_HZ / 1000000U);
+#else
+        *max_write_gap_us = k_cyc_to_us_floor32(gap_cyc);
+#endif
+    }
+}
+
+void sp1_hal_zephyr_reset_diag(void) {
+    k_spinlock_key_t key = k_spin_lock(&g_cycle_stats_lock);
+    g_diag_slab_timeouts = 0U;
+    g_diag_i2s_eio = 0U;
+    g_diag_i2s_other_err = 0U;
+    g_diag_over_100pct = 0U;
+    g_diag_win_max_cyc_96 = 0U;
+    g_diag_saadc_max_us = 0U;
+    g_diag_saadc_timeouts = 0U;
+    g_diag_saadc_scans = 0U;
+    k_spin_unlock(&g_cycle_stats_lock, key);
+    __atomic_store_n(&g_diag_max_write_gap_cyc, 0U, __ATOMIC_RELAXED);
 }

@@ -4,6 +4,7 @@
 #include <zephyr/drivers/uart.h>
 #include <zephyr/input/input.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/shell/shell.h>
 #include <zephyr/usb/usbd.h>
 #include <zephyr/usb/class/usbd_midi2.h>
 #include <zephyr/usb/bos.h>
@@ -96,10 +97,62 @@ static uint64_t g_audio_frame_counter = 0ULL;
 static uint32_t g_audio_ctrl_decim = 0U;
 static uint32_t g_led_track_packed = 0U;
 static uint32_t g_led_play_packed = 0U;
+static uint32_t g_led_frame_seq = 0U; /* even=stable, odd=write in progress */
+static uint32_t g_led_tear_count = 0U;
+static uint32_t g_led_dup_count = 0U;
+static uint32_t g_led_skip_count = 0U;
 static uint32_t g_target_volume = SP1_UI_VOLUME_DEFAULT;
 static uint32_t g_power_status_packed = 255U;
 static uint8_t g_applied_kit_seq = 0U;
 static int g_main_wdt_channel = -1;
+
+/* Per-stage DWT CYCCNT profiler (measured per 80-frame sub-block; budget = 106,667 cyc @ 64 MHz) */
+struct StagePerf {
+    uint64_t sum_ctrl;
+    uint64_t sum_seq;
+    uint64_t sum_voices;
+    uint64_t sum_led;
+    uint64_t sum_fx;
+    uint64_t sum_total;
+    uint32_t blocks;
+    uint32_t ctrl_blocks;
+    uint32_t led_blocks;
+    uint32_t max_ctrl;
+    uint32_t max_seq;
+    uint32_t max_voices;
+    uint32_t max_led;
+    uint32_t max_fx;
+    uint32_t max_total;
+    uint32_t peak_flags; /* bit0=K 1=S 2=H 3=B 4=Siren 5=Stut 6=CtrlTick 7=LedTick 8=Crush 9=DelayWet */
+};
+static StagePerf g_stage_perf{};
+static uint32_t g_stage_perf_seq = 0U; /* even=stable, odd=write in progress */
+static uint32_t g_perf_reset_req = 0U; /* 1=reset requested by shell */
+
+/* Compact UI/LED snapshot updated inside g_led_frame_seq seqlock for race-free `leds` shell cmd */
+struct LedUiSnap {
+    uint8_t mode;
+    uint8_t seq_running;
+    uint8_t siren_active;
+    uint8_t stutter_div;
+    uint8_t muted_mask;
+    uint8_t focused_track;
+    uint8_t meter_style;
+    uint8_t pad;
+    uint32_t volume_hud_ms;
+    uint32_t mode_toast_ms;
+    uint32_t battery_toast_ms;
+    uint32_t meter_ms;
+};
+static LedUiSnap g_led_ui_snap{};
+
+static inline uint32_t perf_cyccnt_read(void) {
+#if defined(__ARM_ARCH_7EM__)
+    return *reinterpret_cast<volatile const uint32_t *>(0xE0001004UL);
+#else
+    return k_cycle_get_32();
+#endif
+}
 
 static constexpr uint32_t kAudioCtrlDecimBlocks = 12U; /* 12 * 80 frames = 960 frames = 20 ms (50 Hz) */
 static constexpr uint32_t kAudioCtrlCadenceMs = 20U;
@@ -131,7 +184,10 @@ static void sp1_audio_render_cb(int16_t *interleaved_stereo,
         g_audio_ctrl_decim = 0U;
     }
 
+    const uint32_t cb_t0 = perf_cyccnt_read();
+    uint32_t cyc_ctrl = 0U;
     if (run_ctrl_tick) {
+        const uint32_t t0 = perf_cyccnt_read();
         const uint32_t pwr_w = __atomic_load_n(&g_power_status_packed, __ATOMIC_ACQUIRE);
         const float batt_norm = static_cast<float>(pwr_w & 0xFFU) * (1.0f / 255.0f);
         const bool charging = (pwr_w & (1U << 8U)) != 0U;
@@ -197,8 +253,10 @@ static void sp1_audio_render_cb(int16_t *interleaved_stereo,
                              static_cast<uint32_t>(dsp->master_volume),
                              __ATOMIC_RELEASE);
         }
+        cyc_ctrl = perf_cyccnt_read() - t0;
     }
 
+    const uint32_t seq_t0 = perf_cyccnt_read();
     sp1_seq_trigger_event_t triggers[SP1_SEQ_MAX_BLOCK_TRIGGERS];
     const uint32_t trig_count = sp1_seq_process_block(&g_sequencer,
                                                       g_audio_frame_counter,
@@ -206,7 +264,26 @@ static void sp1_audio_render_cb(int16_t *interleaved_stereo,
                                                       triggers,
                                                       SP1_SEQ_MAX_BLOCK_TRIGGERS);
     sp1_ui_mapper_on_triggers(&g_ui_mapper, triggers, trig_count);
+    const uint32_t cyc_seq = perf_cyccnt_read() - seq_t0;
 
+    uint32_t block_flags = 0U;
+    if (g_drum_synth.kick.active) block_flags |= (1U << 0U);
+    if (g_drum_synth.snare.active) block_flags |= (1U << 1U);
+    if (g_drum_synth.hat.active) block_flags |= (1U << 2U);
+    if (g_drum_synth.bass.active) block_flags |= (1U << 3U);
+    if (g_drum_synth.siren.gate || g_drum_synth.siren.active) block_flags |= (1U << 4U);
+    for (uint32_t i = 0U; i < trig_count; ++i) {
+        if (triggers[i].track < SP1_SEQ_NUM_TRACKS) {
+            block_flags |= (1U << triggers[i].track);
+        }
+    }
+    if (g_ui_mapper.dsp.stutter_div != 0U) block_flags |= (1U << 5U);
+    if (run_ctrl_tick) block_flags |= (1U << 6U);
+    if (run_led_tick) block_flags |= (1U << 7U);
+    if (g_ui_mapper.dsp.crush_amount > 0.01f) block_flags |= (1U << 8U);
+    if (g_ui_mapper.dsp.dub_delay_wet > 0.01f) block_flags |= (1U << 9U);
+
+    const uint32_t vox_t0 = perf_cyccnt_read();
     sp1_drum_voices_render_block(&g_drum_synth,
                                  triggers,
                                  trig_count,
@@ -215,8 +292,11 @@ static void sp1_audio_render_cb(int16_t *interleaved_stereo,
                                  g_dsp_send_l,
                                  g_dsp_send_r,
                                  block_frames);
+    const uint32_t cyc_voices = perf_cyccnt_read() - vox_t0;
 
+    uint32_t cyc_led = 0U;
     if (run_led_tick) {
+        const uint32_t led_t0 = perf_cyccnt_read();
         sp1_ui_mapper_set_siren_visual(
             &g_ui_mapper, sp1_drum_voices_get_siren_lfo_level(&g_drum_synth));
         sp1_led_frame_t led_frame{};
@@ -231,10 +311,36 @@ static void sp1_audio_render_cb(int16_t *interleaved_stereo,
             (static_cast<uint32_t>(led_frame.play[1]) << 8U) |
             (static_cast<uint32_t>(led_frame.play[2]) << 16U) |
             (static_cast<uint32_t>(led_frame.play[3]) << 24U);
+        uint8_t muted_mask = 0U;
+        for (uint8_t t = 0U; t < SP1_SEQ_NUM_TRACKS; ++t) {
+            if (sp1_seq_is_track_muted(&g_sequencer, t)) {
+                muted_mask |= static_cast<uint8_t>(1U << t);
+            }
+        }
+        const LedUiSnap ui_snap = {
+            static_cast<uint8_t>(g_ui_mapper.mode),
+            sp1_seq_is_running(&g_sequencer) ? static_cast<uint8_t>(1U) : static_cast<uint8_t>(0U),
+            g_ui_mapper.siren_active ? static_cast<uint8_t>(1U) : static_cast<uint8_t>(0U),
+            g_ui_mapper.dsp.stutter_div,
+            muted_mask,
+            g_ui_mapper.focused_track,
+            static_cast<uint8_t>(g_ui_mapper.meter_style),
+            0U,
+            g_ui_mapper.volume_hud_ms,
+            g_ui_mapper.mode_toast_ms,
+            g_ui_mapper.battery_toast_ms,
+            g_ui_mapper.meter_ms,
+        };
+        const uint32_t s = __atomic_load_n(&g_led_frame_seq, __ATOMIC_RELAXED);
+        __atomic_store_n(&g_led_frame_seq, s + 1U, __ATOMIC_RELEASE); /* odd = writing */
         __atomic_store_n(&g_led_track_packed, track_w, __ATOMIC_RELEASE);
         __atomic_store_n(&g_led_play_packed, play_w, __ATOMIC_RELEASE);
+        g_led_ui_snap = ui_snap;
+        __atomic_store_n(&g_led_frame_seq, s + 2U, __ATOMIC_RELEASE); /* even = stable */
+        cyc_led = perf_cyccnt_read() - led_t0;
     }
 
+    const uint32_t fx_t0 = perf_cyccnt_read();
     const uint32_t step_16th_frames =
         sp1_clock_get_step_frames(sp1_seq_clock_const(&g_sequencer));
     sp1_master_fx_process_block(&g_master_fx,
@@ -245,6 +351,37 @@ static void sp1_audio_render_cb(int16_t *interleaved_stereo,
                                 g_dsp_send_r,
                                 interleaved_stereo,
                                 block_frames);
+    const uint32_t cyc_fx = perf_cyccnt_read() - fx_t0;
+    const uint32_t cyc_total = perf_cyccnt_read() - cb_t0;
+
+    const uint32_t ps = __atomic_load_n(&g_stage_perf_seq, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_stage_perf_seq, ps + 1U, __ATOMIC_RELEASE); /* odd = writing */
+    if (__atomic_exchange_n(&g_perf_reset_req, 0U, __ATOMIC_ACQUIRE) != 0U) {
+        g_stage_perf = StagePerf{};
+    }
+    g_stage_perf.blocks++;
+    g_stage_perf.sum_seq += cyc_seq;
+    g_stage_perf.sum_voices += cyc_voices;
+    g_stage_perf.sum_fx += cyc_fx;
+    g_stage_perf.sum_total += cyc_total;
+    if (run_ctrl_tick) {
+        g_stage_perf.ctrl_blocks++;
+        g_stage_perf.sum_ctrl += cyc_ctrl;
+        if (cyc_ctrl > g_stage_perf.max_ctrl) g_stage_perf.max_ctrl = cyc_ctrl;
+    }
+    if (run_led_tick) {
+        g_stage_perf.led_blocks++;
+        g_stage_perf.sum_led += cyc_led;
+        if (cyc_led > g_stage_perf.max_led) g_stage_perf.max_led = cyc_led;
+    }
+    if (cyc_seq > g_stage_perf.max_seq) g_stage_perf.max_seq = cyc_seq;
+    if (cyc_voices > g_stage_perf.max_voices) g_stage_perf.max_voices = cyc_voices;
+    if (cyc_fx > g_stage_perf.max_fx) g_stage_perf.max_fx = cyc_fx;
+    if (cyc_total > g_stage_perf.max_total) {
+        g_stage_perf.max_total = cyc_total;
+        g_stage_perf.peak_flags = block_flags;
+    }
+    __atomic_store_n(&g_stage_perf_seq, ps + 2U, __ATOMIC_RELEASE); /* even = stable */
 
     g_audio_frame_counter += static_cast<uint64_t>(block_frames);
 }
@@ -466,6 +603,10 @@ int main(void) {
     machine.fx = &g_master_fx;
     machine.led_track_packed = &g_led_track_packed;
     machine.led_play_packed = &g_led_play_packed;
+    machine.led_frame_seq = &g_led_frame_seq;
+    machine.led_tear_count = &g_led_tear_count;
+    machine.led_dup_count = &g_led_dup_count;
+    machine.led_skip_count = &g_led_skip_count;
     machine.target_volume = &g_target_volume;
     machine.power_status_packed = &g_power_status_packed;
     machine.start_runtime = start_sp1_runtime;
@@ -479,3 +620,172 @@ int main(void) {
 
     return 0;
 }
+
+// ── Diagnostic Shell Commands (`perf` & `leds`) ─────────────────
+
+static int cmd_perf_show(const struct shell *sh, size_t argc, char **argv) {
+    (void)argc;
+    (void)argv;
+
+    StagePerf p{};
+    bool ok = false;
+    for (uint32_t attempt = 0U; attempt < 5U; ++attempt) {
+        const uint32_t s0 = __atomic_load_n(&g_stage_perf_seq, __ATOMIC_ACQUIRE);
+        if ((s0 & 1U) != 0U) {
+            continue;
+        }
+        p = g_stage_perf;
+        const uint32_t s1 = __atomic_load_n(&g_stage_perf_seq, __ATOMIC_ACQUIRE);
+        if (s0 == s1) {
+            ok = true;
+            break;
+        }
+    }
+    if (!ok) {
+        shell_print(sh, "perf snapshot busy, retry");
+        return -EAGAIN;
+    }
+
+    const uint32_t blk = (p.blocks > 0U) ? p.blocks : 1U;
+    const uint32_t cblk = (p.ctrl_blocks > 0U) ? p.ctrl_blocks : 1U;
+    const uint32_t lblk = (p.led_blocks > 0U) ? p.led_blocks : 1U;
+
+    const uint32_t avg_seq = static_cast<uint32_t>(p.sum_seq / blk);
+    const uint32_t avg_vox = static_cast<uint32_t>(p.sum_voices / blk);
+    const uint32_t avg_fx  = static_cast<uint32_t>(p.sum_fx / blk);
+    const uint32_t avg_tot = static_cast<uint32_t>(p.sum_total / blk);
+    const uint32_t avg_ctl = (p.ctrl_blocks > 0U) ? static_cast<uint32_t>(p.sum_ctrl / cblk) : 0U;
+    const uint32_t avg_led = (p.led_blocks > 0U) ? static_cast<uint32_t>(p.sum_led / lblk) : 0U;
+
+    /* 80 frames @ 48 kHz = 1.667 ms => 106,667 cycles @ 64 MHz */
+    constexpr uint32_t kSubBudget = 106667U;
+    const unsigned int avg_pct =
+        static_cast<unsigned int>((static_cast<uint64_t>(avg_tot) * 100ULL) / kSubBudget);
+    const unsigned int max_pct =
+        static_cast<unsigned int>((static_cast<uint64_t>(p.max_total) * 100ULL) / kSubBudget);
+
+    shell_print(sh, "Sub-block (80f, budget=%u cyc @ 64MHz, blocks=%u):",
+                static_cast<unsigned int>(kSubBudget), static_cast<unsigned int>(p.blocks));
+    shell_print(sh, "  ctrl  avg=%6u max=%6u",
+                static_cast<unsigned int>(avg_ctl), static_cast<unsigned int>(p.max_ctrl));
+    shell_print(sh, "  seq   avg=%6u max=%6u",
+                static_cast<unsigned int>(avg_seq), static_cast<unsigned int>(p.max_seq));
+    shell_print(sh, "  voice avg=%6u max=%6u",
+                static_cast<unsigned int>(avg_vox), static_cast<unsigned int>(p.max_voices));
+    shell_print(sh, "  led   avg=%6u max=%6u",
+                static_cast<unsigned int>(avg_led), static_cast<unsigned int>(p.max_led));
+    shell_print(sh, "  fx    avg=%6u max=%6u",
+                static_cast<unsigned int>(avg_fx),  static_cast<unsigned int>(p.max_fx));
+    shell_print(sh, "  TOTAL avg=%6u (%u%%) max=%6u (%u%%)",
+                static_cast<unsigned int>(avg_tot), avg_pct,
+                static_cast<unsigned int>(p.max_total), max_pct);
+
+    const unsigned int f = static_cast<unsigned int>(p.peak_flags);
+    shell_print(sh, "  peak_flags=0x%03x [K=%u S=%u H=%u B=%u Siren=%u Stut=%u Ctrl=%u Led=%u Crsh=%u Dly=%u]",
+                f,
+                (f >> 0U) & 1U, (f >> 1U) & 1U, (f >> 2U) & 1U, (f >> 3U) & 1U, (f >> 4U) & 1U,
+                (f >> 5U) & 1U, (f >> 6U) & 1U, (f >> 7U) & 1U, (f >> 8U) & 1U, (f >> 9U) & 1U);
+
+    sp1_audio_cycle_stats_t cs{};
+    sp1_hal_audio_get_cycle_stats(&cs);
+    uint32_t slab_to = 0U, i2s_eio = 0U, i2s_oth = 0U, over100 = 0U;
+    uint32_t win_max = 0U, max_gap_us = 0U, saadc_max_us = 0U, saadc_to = 0U, saadc_n = 0U;
+    sp1_hal_zephyr_get_diag(&slab_to, &i2s_eio, &i2s_oth, &over100, &win_max,
+                            &max_gap_us, &saadc_max_us, &saadc_to, &saadc_n, false);
+    shell_print(sh, "I2S/DMA: underruns=%u (eio=%u other=%u slab_to=%u ov100=%u) wmax=%u gap=%uus",
+                static_cast<unsigned int>(cs.underrun_count),
+                static_cast<unsigned int>(i2s_eio),
+                static_cast<unsigned int>(i2s_oth),
+                static_cast<unsigned int>(slab_to),
+                static_cast<unsigned int>(over100),
+                static_cast<unsigned int>(win_max),
+                static_cast<unsigned int>(max_gap_us));
+    shell_print(sh, "SAADC: scans=%u max=%uus timeouts=%u",
+                static_cast<unsigned int>(saadc_n),
+                static_cast<unsigned int>(saadc_max_us),
+                static_cast<unsigned int>(saadc_to));
+    shell_print(sh, "LEDs: tears=%u skips=%u dups=%u seq=%u",
+                static_cast<unsigned int>(__atomic_load_n(&g_led_tear_count, __ATOMIC_RELAXED)),
+                static_cast<unsigned int>(__atomic_load_n(&g_led_skip_count, __ATOMIC_RELAXED)),
+                static_cast<unsigned int>(__atomic_load_n(&g_led_dup_count, __ATOMIC_RELAXED)),
+                static_cast<unsigned int>(__atomic_load_n(&g_led_frame_seq, __ATOMIC_RELAXED)));
+    return 0;
+}
+
+static int cmd_perf_reset(const struct shell *sh, size_t argc, char **argv) {
+    (void)argc;
+    (void)argv;
+    __atomic_store_n(&g_perf_reset_req, 1U, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_led_tear_count, 0U, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_led_dup_count, 0U, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_led_skip_count, 0U, __ATOMIC_RELAXED);
+    sp1_hal_audio_reset_cycle_stats();
+    sp1_hal_zephyr_reset_diag();
+    shell_print(sh, "perf counters reset");
+    return 0;
+}
+
+SHELL_STATIC_SUBCMD_SET_CREATE(sub_perf,
+    SHELL_CMD(reset, NULL, "Reset perf, cycle, I2S, SAADC, and LED diag counters", cmd_perf_reset),
+    SHELL_SUBCMD_SET_END
+);
+SHELL_CMD_REGISTER(perf, &sub_perf, "Show per-stage DSP/I2S/SAADC/LED telemetry", cmd_perf_show);
+
+static int cmd_leds_show(const struct shell *sh, size_t argc, char **argv) {
+    (void)argc;
+    (void)argv;
+
+    uint32_t track_w = 0U;
+    uint32_t play_w = 0U;
+    uint32_t seq_v = 0U;
+    LedUiSnap ui{};
+    bool ok = false;
+    for (uint32_t attempt = 0U; attempt < 5U; ++attempt) {
+        const uint32_t s0 = __atomic_load_n(&g_led_frame_seq, __ATOMIC_ACQUIRE);
+        if ((s0 & 1U) != 0U) {
+            continue;
+        }
+        track_w = __atomic_load_n(&g_led_track_packed, __ATOMIC_ACQUIRE);
+        play_w = __atomic_load_n(&g_led_play_packed, __ATOMIC_ACQUIRE);
+        ui = g_led_ui_snap;
+        const uint32_t s1 = __atomic_load_n(&g_led_frame_seq, __ATOMIC_ACQUIRE);
+        if (s0 == s1) {
+            seq_v = s0;
+            ok = true;
+            break;
+        }
+    }
+    if (!ok) {
+        shell_print(sh, "leds snapshot busy, retry");
+        return -EAGAIN;
+    }
+
+    shell_print(sh, "mode=%u seq=%s siren=%u stut=%u muted=0x%x focus=%u",
+                static_cast<unsigned int>(ui.mode),
+                (ui.seq_running != 0U) ? "PLAY" : "STOP",
+                static_cast<unsigned int>(ui.siren_active),
+                static_cast<unsigned int>(ui.stutter_div),
+                static_cast<unsigned int>(ui.muted_mask),
+                static_cast<unsigned int>(ui.focused_track));
+    shell_print(sh, "overlays: vol_ms=%u mode_ms=%u batt_ms=%u meter=%u(%ums)",
+                static_cast<unsigned int>(ui.volume_hud_ms),
+                static_cast<unsigned int>(ui.mode_toast_ms),
+                static_cast<unsigned int>(ui.battery_toast_ms),
+                static_cast<unsigned int>(ui.meter_style),
+                static_cast<unsigned int>(ui.meter_ms));
+    shell_print(sh, "track=[%u,%u,%u,%u] play=[%u,%u,%u,%u] seq=%u tears=%u skips=%u dups=%u",
+                static_cast<unsigned int>(track_w & 0xFFU),
+                static_cast<unsigned int>((track_w >> 8U) & 0xFFU),
+                static_cast<unsigned int>((track_w >> 16U) & 0xFFU),
+                static_cast<unsigned int>((track_w >> 24U) & 0xFFU),
+                static_cast<unsigned int>(play_w & 0xFFU),
+                static_cast<unsigned int>((play_w >> 8U) & 0xFFU),
+                static_cast<unsigned int>((play_w >> 16U) & 0xFFU),
+                static_cast<unsigned int>((play_w >> 24U) & 0xFFU),
+                static_cast<unsigned int>(seq_v),
+                static_cast<unsigned int>(__atomic_load_n(&g_led_tear_count, __ATOMIC_RELAXED)),
+                static_cast<unsigned int>(__atomic_load_n(&g_led_skip_count, __ATOMIC_RELAXED)),
+                static_cast<unsigned int>(__atomic_load_n(&g_led_dup_count, __ATOMIC_RELAXED)));
+    return 0;
+}
+SHELL_CMD_REGISTER(leds, NULL, "Dump active UI mode, overlays, PWM levels, and sync counters", cmd_leds_show);

@@ -49,6 +49,23 @@ uint32_t sp1_hal_time_ms(void);
  */
 void sp1_hal_service_background(void);
 
+#if defined(__ZEPHYR__)
+/**
+ * Read (and optionally clear windowed max of) Zephyr HAL diagnostics.
+ */
+void sp1_hal_zephyr_get_diag(uint32_t *slab_timeouts,
+                             uint32_t *i2s_eio,
+                             uint32_t *i2s_other_err,
+                             uint32_t *over_100pct,
+                             uint32_t *win_max_cyc_96,
+                             uint32_t *max_write_gap_us,
+                             uint32_t *saadc_max_us,
+                             uint32_t *saadc_timeouts,
+                             uint32_t *saadc_scans,
+                             bool clear_win_max);
+void sp1_hal_zephyr_reset_diag(void);
+#endif
+
 #ifdef __cplusplus
 }
 #endif

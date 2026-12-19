@@ -34,6 +34,11 @@ struct AppMachine {
     sp1_master_fx_t* fx = nullptr;
     const uint32_t* led_track_packed = nullptr;
     const uint32_t* led_play_packed = nullptr;
+    const uint32_t* led_frame_seq = nullptr;
+    uint32_t last_led_frame_seq = 0U;
+    uint32_t* led_tear_count = nullptr;
+    uint32_t* led_dup_count = nullptr;
+    uint32_t* led_skip_count = nullptr;
     const uint32_t* target_volume = nullptr;
     uint32_t* power_status_packed = nullptr;
     bool (*start_runtime)(void) = nullptr;

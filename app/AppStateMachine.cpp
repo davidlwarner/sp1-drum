@@ -261,23 +261,67 @@ static smf_state_result running_run(void* o) {
         }
 
         if (m.led_track_packed != nullptr && m.led_play_packed != nullptr) {
-            const uint32_t track_w = __atomic_load_n(m.led_track_packed, __ATOMIC_ACQUIRE);
-            const uint32_t play_w = __atomic_load_n(m.led_play_packed, __ATOMIC_ACQUIRE);
-            const sp1_led_frame_t led_frame = {
-                {
-                    static_cast<uint8_t>(track_w & 0xFFU),
-                    static_cast<uint8_t>((track_w >> 8U) & 0xFFU),
-                    static_cast<uint8_t>((track_w >> 16U) & 0xFFU),
-                    static_cast<uint8_t>((track_w >> 24U) & 0xFFU),
-                },
-                {
-                    static_cast<uint8_t>(play_w & 0xFFU),
-                    static_cast<uint8_t>((play_w >> 8U) & 0xFFU),
-                    static_cast<uint8_t>((play_w >> 16U) & 0xFFU),
-                    static_cast<uint8_t>((play_w >> 24U) & 0xFFU),
-                },
-            };
-            sp1_hal_leds_set_frame(&led_frame);
+            uint32_t track_w = 0U;
+            uint32_t play_w = 0U;
+            uint32_t seq_stable = 0U;
+            bool frame_ok = false;
+
+            if (m.led_frame_seq != nullptr) {
+                for (uint32_t attempt = 0U; attempt < 3U; ++attempt) {
+                    const uint32_t seq_before = __atomic_load_n(m.led_frame_seq, __ATOMIC_ACQUIRE);
+                    if ((seq_before & 1U) != 0U) {
+                        if (m.led_tear_count != nullptr) {
+                            (void)__atomic_fetch_add(m.led_tear_count, 1U, __ATOMIC_RELAXED);
+                        }
+                        continue;
+                    }
+                    track_w = __atomic_load_n(m.led_track_packed, __ATOMIC_ACQUIRE);
+                    play_w = __atomic_load_n(m.led_play_packed, __ATOMIC_ACQUIRE);
+                    const uint32_t seq_after = __atomic_load_n(m.led_frame_seq, __ATOMIC_ACQUIRE);
+                    if (seq_before == seq_after) {
+                        seq_stable = seq_before;
+                        frame_ok = true;
+                        break;
+                    }
+                    if (m.led_tear_count != nullptr) {
+                        (void)__atomic_fetch_add(m.led_tear_count, 1U, __ATOMIC_RELAXED);
+                    }
+                }
+                if (frame_ok) {
+                    const uint32_t frame_id = seq_stable >> 1U;
+                    const uint32_t delta = frame_id - m.last_led_frame_seq;
+                    if (m.last_led_frame_seq != 0U) {
+                        if (delta == 0U && m.led_dup_count != nullptr) {
+                            (void)__atomic_fetch_add(m.led_dup_count, 1U, __ATOMIC_RELAXED);
+                        } else if (delta > 1U && m.led_skip_count != nullptr) {
+                            (void)__atomic_fetch_add(m.led_skip_count, delta - 1U, __ATOMIC_RELAXED);
+                        }
+                    }
+                    m.last_led_frame_seq = frame_id;
+                }
+            } else {
+                track_w = __atomic_load_n(m.led_track_packed, __ATOMIC_ACQUIRE);
+                play_w = __atomic_load_n(m.led_play_packed, __ATOMIC_ACQUIRE);
+                frame_ok = true;
+            }
+
+            if (frame_ok) {
+                const sp1_led_frame_t led_frame = {
+                    {
+                        static_cast<uint8_t>(track_w & 0xFFU),
+                        static_cast<uint8_t>((track_w >> 8U) & 0xFFU),
+                        static_cast<uint8_t>((track_w >> 16U) & 0xFFU),
+                        static_cast<uint8_t>((track_w >> 24U) & 0xFFU),
+                    },
+                    {
+                        static_cast<uint8_t>(play_w & 0xFFU),
+                        static_cast<uint8_t>((play_w >> 8U) & 0xFFU),
+                        static_cast<uint8_t>((play_w >> 16U) & 0xFFU),
+                        static_cast<uint8_t>((play_w >> 24U) & 0xFFU),
+                    },
+                };
+                sp1_hal_leds_set_frame(&led_frame);
+            }
         }
 
         if (m.target_volume != nullptr) {
@@ -362,13 +406,32 @@ static smf_state_result running_run(void* o) {
         (void)k_thread_stack_space_get(&k_sys_work_q.thread, &workq_free);
         const size_t audio_free = sp1_hal_audio_get_thread_free_stack();
         const uint32_t avg_cyc = sp1_audio_cycle_stats_avg(&cyc_stats);
-        LOG_INF("Heartbeat: up=%lld s seq=%s underruns=%u cyc(last=%u avg=%u max=%u) stack_free(main=%u audio=%u workq=%u)",
+        uint32_t slab_to = 0U, i2s_eio = 0U, i2s_oth = 0U, over100 = 0U;
+        uint32_t win_max = 0U, max_gap_us = 0U, saadc_max_us = 0U, saadc_to = 0U, saadc_n = 0U;
+        sp1_hal_zephyr_get_diag(&slab_to, &i2s_eio, &i2s_oth, &over100, &win_max,
+                                &max_gap_us, &saadc_max_us, &saadc_to, &saadc_n, true);
+        const uint32_t led_t = (m.led_tear_count != nullptr)
+            ? __atomic_load_n(m.led_tear_count, __ATOMIC_RELAXED) : 0U;
+        const uint32_t led_s = (m.led_skip_count != nullptr)
+            ? __atomic_load_n(m.led_skip_count, __ATOMIC_RELAXED) : 0U;
+        const uint32_t led_d = (m.led_dup_count != nullptr)
+            ? __atomic_load_n(m.led_dup_count, __ATOMIC_RELAXED) : 0U;
+        LOG_INF("Heartbeat: up=%lld s seq=%s underruns=%u(eio=%u slab=%u ov100=%u) cyc(last=%u avg=%u wmax=%u max=%u) gap=%uus saadc=%uus led(t=%u s=%u d=%u) stack(m=%u a=%u w=%u)",
                 static_cast<long long>(now_hb_ms / 1000),
                 (m.seq != nullptr && sp1_seq_is_running(m.seq)) ? "PLAY" : "STOP",
                 static_cast<unsigned int>(cyc_stats.underrun_count),
+                static_cast<unsigned int>(i2s_eio),
+                static_cast<unsigned int>(slab_to),
+                static_cast<unsigned int>(over100),
                 static_cast<unsigned int>(cyc_stats.last_cycles),
                 static_cast<unsigned int>(avg_cyc),
+                static_cast<unsigned int>(win_max),
                 static_cast<unsigned int>(cyc_stats.max_cycles),
+                static_cast<unsigned int>(max_gap_us),
+                static_cast<unsigned int>(saadc_max_us),
+                static_cast<unsigned int>(led_t),
+                static_cast<unsigned int>(led_s),
+                static_cast<unsigned int>(led_d),
                 static_cast<unsigned int>(main_free),
                 static_cast<unsigned int>(audio_free),
                 static_cast<unsigned int>(workq_free));
