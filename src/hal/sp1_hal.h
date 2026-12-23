@@ -64,6 +64,9 @@ void sp1_hal_zephyr_get_diag(uint32_t *slab_timeouts,
                              uint32_t *saadc_scans,
                              bool clear_win_max);
 void sp1_hal_zephyr_reset_diag(void);
+void sp1_hal_zephyr_get_fader_stats(int16_t out_last[SP1_NUM_FADERS],
+                                    int16_t out_min[SP1_NUM_FADERS],
+                                    int16_t out_max[SP1_NUM_FADERS]);
 #endif
 
 #ifdef __cplusplus

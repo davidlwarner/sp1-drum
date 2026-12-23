@@ -109,6 +109,9 @@ static uint32_t g_diag_max_write_gap_cyc = 0U;
 static uint32_t g_diag_saadc_max_us = 0U;
 static uint32_t g_diag_saadc_timeouts = 0U;
 static uint32_t g_diag_saadc_scans = 0U;
+static int16_t g_diag_fader_min[SP1_NUM_FADERS];
+static int16_t g_diag_fader_max[SP1_NUM_FADERS];
+static bool g_diag_fader_stats_init = false;
 
 static sp1_audio_render_cb_t g_audio_cb = NULL;
 static void *g_audio_ctx = NULL;
@@ -1113,6 +1116,7 @@ static void sp1_saadc_scan_7ch(void) {
 
     /* Update 4 faders: fader0=AIN3(buf[3]), fader1=AIN6(buf[5]), fader2=AIN2(buf[2]), fader3=AIN7(buf[6]) */
     const int16_t raw_faders[SP1_NUM_FADERS] = { buf[3], buf[5], buf[2], buf[6] };
+    int16_t clamped_faders[SP1_NUM_FADERS];
     for (uint8_t i = 0U; i < SP1_NUM_FADERS; ++i) {
         int16_t s = raw_faders[i];
         if (s < 0) {
@@ -1120,8 +1124,29 @@ static void sp1_saadc_scan_7ch(void) {
         } else if (s > 0x0FF0) {
             s = 0x0FF0;
         }
+        clamped_faders[i] = s;
         __atomic_store_n(&g_fader_raw_latest[i], s, __ATOMIC_RELEASE);
         sp1_hal_controls_on_fader_raw(i, s);
+    }
+    {
+        k_spinlock_key_t key = k_spin_lock(&g_cycle_stats_lock);
+        if (!g_diag_fader_stats_init) {
+            for (uint8_t i = 0U; i < SP1_NUM_FADERS; ++i) {
+                g_diag_fader_min[i] = clamped_faders[i];
+                g_diag_fader_max[i] = clamped_faders[i];
+            }
+            g_diag_fader_stats_init = true;
+        } else {
+            for (uint8_t i = 0U; i < SP1_NUM_FADERS; ++i) {
+                if (clamped_faders[i] < g_diag_fader_min[i]) {
+                    g_diag_fader_min[i] = clamped_faders[i];
+                }
+                if (clamped_faders[i] > g_diag_fader_max[i]) {
+                    g_diag_fader_max[i] = clamped_faders[i];
+                }
+            }
+        }
+        k_spin_unlock(&g_cycle_stats_lock, key);
     }
 
     /* Update AIN4 (buf[4]) divided LiPo battery voltage with 7/8 IIR smoothing */
@@ -1228,6 +1253,25 @@ void sp1_hal_zephyr_reset_diag(void) {
     g_diag_saadc_max_us = 0U;
     g_diag_saadc_timeouts = 0U;
     g_diag_saadc_scans = 0U;
+    g_diag_fader_stats_init = false;
     k_spin_unlock(&g_cycle_stats_lock, key);
     __atomic_store_n(&g_diag_max_write_gap_cyc, 0U, __ATOMIC_RELAXED);
+}
+
+void sp1_hal_zephyr_get_fader_stats(int16_t out_last[SP1_NUM_FADERS],
+                                    int16_t out_min[SP1_NUM_FADERS],
+                                    int16_t out_max[SP1_NUM_FADERS]) {
+    k_spinlock_key_t key = k_spin_lock(&g_cycle_stats_lock);
+    for (uint8_t i = 0U; i < SP1_NUM_FADERS; ++i) {
+        if (out_last != NULL) {
+            out_last[i] = sp1_hal_controls_get_fader_raw(i);
+        }
+        if (out_min != NULL) {
+            out_min[i] = g_diag_fader_stats_init ? g_diag_fader_min[i] : 0;
+        }
+        if (out_max != NULL) {
+            out_max[i] = g_diag_fader_stats_init ? g_diag_fader_max[i] : 0;
+        }
+    }
+    k_spin_unlock(&g_cycle_stats_lock, key);
 }

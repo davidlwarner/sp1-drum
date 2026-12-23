@@ -786,6 +786,34 @@ static int cmd_leds_show(const struct shell *sh, size_t argc, char **argv) {
                 static_cast<unsigned int>(__atomic_load_n(&g_led_tear_count, __ATOMIC_RELAXED)),
                 static_cast<unsigned int>(__atomic_load_n(&g_led_skip_count, __ATOMIC_RELAXED)),
                 static_cast<unsigned int>(__atomic_load_n(&g_led_dup_count, __ATOMIC_RELAXED)));
+    int16_t f_last[SP1_NUM_FADERS] = { 0 };
+    int16_t f_min[SP1_NUM_FADERS] = { 0 };
+    int16_t f_max[SP1_NUM_FADERS] = { 0 };
+    sp1_hal_zephyr_get_fader_stats(f_last, f_min, f_max);
+    shell_print(sh, "faders: raw=[%d,%d,%d,%d] span=[%d,%d,%d,%d]",
+                static_cast<int>(f_last[0]), static_cast<int>(f_last[1]),
+                static_cast<int>(f_last[2]), static_cast<int>(f_last[3]),
+                static_cast<int>(f_max[0] - f_min[0]), static_cast<int>(f_max[1] - f_min[1]),
+                static_cast<int>(f_max[2] - f_min[2]), static_cast<int>(f_max[3] - f_min[3]));
     return 0;
 }
 SHELL_CMD_REGISTER(leds, NULL, "Dump active UI mode, overlays, PWM levels, and sync counters", cmd_leds_show);
+
+static int cmd_faders_show(const struct shell *sh, size_t argc, char **argv) {
+    (void)argc;
+    (void)argv;
+    int16_t f_last[SP1_NUM_FADERS] = { 0 };
+    int16_t f_min[SP1_NUM_FADERS] = { 0 };
+    int16_t f_max[SP1_NUM_FADERS] = { 0 };
+    sp1_hal_zephyr_get_fader_stats(f_last, f_min, f_max);
+    for (uint8_t i = 0U; i < SP1_NUM_FADERS; ++i) {
+        shell_print(sh, "F%u: last=%4d min=%4d max=%4d span=%4d",
+                    static_cast<unsigned int>(i + 1U),
+                    static_cast<int>(f_last[i]),
+                    static_cast<int>(f_min[i]),
+                    static_cast<int>(f_max[i]),
+                    static_cast<int>(f_max[i] - f_min[i]));
+    }
+    return 0;
+}
+SHELL_CMD_REGISTER(faders, NULL, "Show raw SAADC fader last/min/max/span (reset via perf reset)", cmd_faders_show);
