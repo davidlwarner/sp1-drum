@@ -112,6 +112,10 @@ static uint32_t g_diag_saadc_scans = 0U;
 static int16_t g_diag_fader_min[SP1_NUM_FADERS];
 static int16_t g_diag_fader_max[SP1_NUM_FADERS];
 static bool g_diag_fader_stats_init = false;
+static int16_t g_fader_med_hist[SP1_NUM_FADERS][3];
+static uint8_t g_fader_med_idx = 0U;
+static uint8_t g_fader_med_count = 0U;
+static bool g_saadc_calibrated = false;
 
 static sp1_audio_render_cb_t g_audio_cb = NULL;
 static void *g_audio_ctx = NULL;
@@ -360,9 +364,18 @@ int sp1_hal_controls_init(void) {
     g_prev_ain1_btn = -1;
     k_spin_unlock(&g_controls_lock, key);
 #if defined(NRF_SAADC)
-    /* Seed real physical fader positions before the audio thread runs its first UI latch. */
-    k_busy_wait(100);
-    sp1_saadc_scan_7ch();
+    /* Owned exclusively by the main thread; allow BTN_COM rail and slider caps to settle,
+     * then prime 3 scans so the first published value is a clean 3-sample median. */
+    g_fader_med_idx = 0U;
+    g_fader_med_count = 0U;
+    g_saadc_calibrated = false;
+    k_busy_wait(2000);
+    for (uint32_t s = 0U; s < 3U; ++s) {
+        sp1_saadc_scan_7ch();
+        if (s < 2U) {
+            k_busy_wait(200);
+        }
+    }
 #endif
     return 0;
 }
@@ -1039,6 +1052,19 @@ static int8_t sp1_decode_ain1_btn(int32_t mv) {
     return best_btn;
 }
 
+static int16_t sp1_median3_i16(int16_t a, int16_t b, int16_t c) {
+    if (a > b) {
+        int16_t t = a; a = b; b = t;
+    }
+    if (b > c) {
+        int16_t t = b; b = c; c = t;
+    }
+    if (a > b) {
+        b = a;
+    }
+    return b;
+}
+
 static void sp1_saadc_scan_7ch(void) {
     static const uint32_t k_pselp[7] = {
         SAADC_CH_PSELP_PSELP_AnalogInput0, /* 0: AIN0 tracks */
@@ -1054,12 +1080,11 @@ static void sp1_saadc_scan_7ch(void) {
         (SAADC_CH_CONFIG_RESN_Bypass << SAADC_CH_CONFIG_RESN_Pos) |
         (SAADC_CH_CONFIG_GAIN_Gain1_4 << SAADC_CH_CONFIG_GAIN_Pos) |
         (SAADC_CH_CONFIG_REFSEL_VDD1_4 << SAADC_CH_CONFIG_REFSEL_Pos) |
-        (SAADC_CH_CONFIG_TACQ_20us << SAADC_CH_CONFIG_TACQ_Pos) |
+        (SAADC_CH_CONFIG_TACQ_40us << SAADC_CH_CONFIG_TACQ_Pos) |
         (SAADC_CH_CONFIG_MODE_SE << SAADC_CH_CONFIG_MODE_Pos) |
         (SAADC_CH_CONFIG_BURST_Disabled << SAADC_CH_CONFIG_BURST_Pos);
 
     int16_t buf[7] = { 0 };
-    const uint32_t saadc_t0 = sp1_dwt_cyccnt_read();
 
     NRF_SAADC->ENABLE = 0U;
     NRF_SAADC->INTENCLR = 0xFFFFFFFFUL;
@@ -1075,12 +1100,31 @@ static void sp1_saadc_scan_7ch(void) {
     NRF_SAADC->CH[7].PSELP = SAADC_CH_PSELP_PSELP_NC;
     NRF_SAADC->CH[7].PSELN = SAADC_CH_PSELN_PSELN_NC;
 
+    NRF_SAADC->ENABLE = SAADC_ENABLE_ENABLE_Enabled;
+    if (!g_saadc_calibrated) {
+        NRF_SAADC->EVENTS_CALIBRATEDONE = 0U;
+        NRF_SAADC->TASKS_CALIBRATEOFFSET = 1U;
+        const bool cal_ok = sp1_saadc_wait_event(&NRF_SAADC->EVENTS_CALIBRATEDONE, 2000U);
+        NRF_SAADC->EVENTS_STOPPED = 0U;
+        NRF_SAADC->TASKS_STOP = 1U;
+        (void)sp1_saadc_wait_event(&NRF_SAADC->EVENTS_STOPPED, 500U);
+        if (cal_ok) {
+            g_saadc_calibrated = true;
+        } else {
+            k_spinlock_key_t key = k_spin_lock(&g_cycle_stats_lock);
+            g_diag_saadc_timeouts += 1U;
+            k_spin_unlock(&g_cycle_stats_lock, key);
+            NRF_SAADC->ENABLE = 0U;
+            return;
+        }
+    }
+
+    const uint32_t saadc_t0 = sp1_dwt_cyccnt_read();
     NRF_SAADC->RESULT.PTR = (uint32_t)(uintptr_t)buf;
     NRF_SAADC->RESULT.MAXCNT = 7U;
     NRF_SAADC->EVENTS_STARTED = 0U;
     NRF_SAADC->EVENTS_END = 0U;
     NRF_SAADC->EVENTS_STOPPED = 0U;
-    NRF_SAADC->ENABLE = SAADC_ENABLE_ENABLE_Enabled;
 
     NRF_SAADC->TASKS_START = 1U;
     const bool started = sp1_saadc_wait_event(&NRF_SAADC->EVENTS_STARTED, 1000U);
@@ -1116,7 +1160,12 @@ static void sp1_saadc_scan_7ch(void) {
 
     /* Update 4 faders: fader0=AIN3(buf[3]), fader1=AIN6(buf[5]), fader2=AIN2(buf[2]), fader3=AIN7(buf[6]) */
     const int16_t raw_faders[SP1_NUM_FADERS] = { buf[3], buf[5], buf[2], buf[6] };
-    int16_t clamped_faders[SP1_NUM_FADERS];
+    int16_t filtered_faders[SP1_NUM_FADERS];
+    const uint8_t hist_slot = g_fader_med_idx;
+    g_fader_med_idx = (uint8_t)((g_fader_med_idx + 1U) % 3U);
+    if (g_fader_med_count < 3U) {
+        g_fader_med_count++;
+    }
     for (uint8_t i = 0U; i < SP1_NUM_FADERS; ++i) {
         int16_t s = raw_faders[i];
         if (s < 0) {
@@ -1124,25 +1173,31 @@ static void sp1_saadc_scan_7ch(void) {
         } else if (s > 0x0FF0) {
             s = 0x0FF0;
         }
-        clamped_faders[i] = s;
-        __atomic_store_n(&g_fader_raw_latest[i], s, __ATOMIC_RELEASE);
-        sp1_hal_controls_on_fader_raw(i, s);
+        g_fader_med_hist[i][hist_slot] = s;
     }
-    {
+    if (g_fader_med_count >= 3U) {
+        for (uint8_t i = 0U; i < SP1_NUM_FADERS; ++i) {
+            const int16_t med = sp1_median3_i16(g_fader_med_hist[i][0],
+                                                g_fader_med_hist[i][1],
+                                                g_fader_med_hist[i][2]);
+            filtered_faders[i] = med;
+            __atomic_store_n(&g_fader_raw_latest[i], med, __ATOMIC_RELEASE);
+            sp1_hal_controls_on_fader_raw(i, med);
+        }
         k_spinlock_key_t key = k_spin_lock(&g_cycle_stats_lock);
         if (!g_diag_fader_stats_init) {
             for (uint8_t i = 0U; i < SP1_NUM_FADERS; ++i) {
-                g_diag_fader_min[i] = clamped_faders[i];
-                g_diag_fader_max[i] = clamped_faders[i];
+                g_diag_fader_min[i] = filtered_faders[i];
+                g_diag_fader_max[i] = filtered_faders[i];
             }
             g_diag_fader_stats_init = true;
         } else {
             for (uint8_t i = 0U; i < SP1_NUM_FADERS; ++i) {
-                if (clamped_faders[i] < g_diag_fader_min[i]) {
-                    g_diag_fader_min[i] = clamped_faders[i];
+                if (filtered_faders[i] < g_diag_fader_min[i]) {
+                    g_diag_fader_min[i] = filtered_faders[i];
                 }
-                if (clamped_faders[i] > g_diag_fader_max[i]) {
-                    g_diag_fader_max[i] = clamped_faders[i];
+                if (filtered_faders[i] > g_diag_fader_max[i]) {
+                    g_diag_fader_max[i] = filtered_faders[i];
                 }
             }
         }
