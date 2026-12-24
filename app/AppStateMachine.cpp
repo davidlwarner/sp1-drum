@@ -91,8 +91,8 @@ bool check_fn_hold_shutdown(AppMachine& m) {
     }
     m.fn_was_pressed = pressed;
 
-    if (m.seq != nullptr && sp1_seq_is_running(m.seq)) {
-        /* During playback, holding Function gates on the Dub Siren instead of powering off.
+    if (sp1_engine_is_running()) {
+        /* During playback, holding Function activates the live overlay instead of powering off.
          * Keep wait_for_release armed if Function is down so stopping requires a fresh hold. */
         sp1_ui_power_hold_init(&m.power_hold, pressed);
         return false;
@@ -207,7 +207,7 @@ static void running_entry(void* o) {
     if (!m.runtime_started && m.start_runtime != nullptr) {
         m.audio_active = m.start_runtime();
         m.runtime_started = true;
-        m.applied_volume = SP1_UI_VOLUME_DEFAULT;
+        m.applied_volume = SP1_ENGINE_VOLUME_DEFAULT;
         m.routing_initialized = false;
         m.routing_poll_ticks = 0U;
         feed(m);
@@ -250,7 +250,7 @@ static smf_state_result running_run(void* o) {
             const uint8_t init_vol =
                 (m.target_volume != nullptr)
                     ? static_cast<uint8_t>(__atomic_load_n(m.target_volume, __ATOMIC_ACQUIRE) & 0x7FU)
-                    : SP1_UI_VOLUME_DEFAULT;
+                    : SP1_ENGINE_VOLUME_DEFAULT;
             sp1_hal_audio_set_volume(init_vol);
             m.applied_volume = init_vol;
             sp1_hal_audio_service_routing();
@@ -334,39 +334,32 @@ static smf_state_result running_run(void* o) {
                 m.applied_volume = target_vol;
             }
         }
-    } else if (m.seq != nullptr && m.ui != nullptr) {
+    } else {
         /* Fallback 50 Hz visual/control tick when I2S/codec init failed:
-         * keeps all 8 PWM LEDs, Euclidean step playback, buttons, faders,
-         * and USB-MIDI live with exclusive single-thread ownership of seq/ui. */
+         * keeps all 8 PWM LEDs, step playback, buttons, faders,
+         * and USB-MIDI live with exclusive single-thread ownership. */
         constexpr uint32_t kFallbackBlockFrames =
             (SP1_AUDIO_SAMPLE_RATE_HZ * static_cast<uint32_t>(kPollCadenceMs)) / 1000U;
         sp1_controls_snapshot_t snap{};
         sp1_hal_controls_poll(&snap);
-        sp1_ui_mapper_update(m.ui, m.seq, &snap);
+        sp1_engine_poll_ui(&snap, static_cast<uint32_t>(kPollCadenceMs));
 
-        const uint8_t target_vol = sp1_ui_mapper_get_master_volume(m.ui);
+        const uint8_t target_vol = sp1_engine_get_master_volume();
         if (target_vol != m.applied_volume) {
             sp1_hal_audio_set_volume(target_vol);
             m.applied_volume = target_vol;
         }
 
-        sp1_seq_trigger_event_t triggers[SP1_SEQ_MAX_BLOCK_TRIGGERS];
-        const uint32_t trig_count = sp1_seq_process_block(m.seq,
-                                                          m.fallback_frame_counter,
-                                                          kFallbackBlockFrames,
-                                                          triggers,
-                                                          SP1_SEQ_MAX_BLOCK_TRIGGERS);
-        sp1_ui_mapper_on_triggers(m.ui, triggers, trig_count);
+        sp1_engine_step_fallback(m.fallback_frame_counter, kFallbackBlockFrames);
         m.fallback_frame_counter += static_cast<uint64_t>(kFallbackBlockFrames);
 
         sp1_led_frame_t led_frame{};
-        sp1_ui_mapper_render_leds(
-            m.ui, m.seq, static_cast<uint32_t>(kPollCadenceMs), &led_frame);
+        sp1_engine_render_leds(static_cast<uint32_t>(kPollCadenceMs), &led_frame, nullptr);
         sp1_hal_leds_set_frame(&led_frame);
     }
 
-    if (m.seq != nullptr) {
-        const bool seq_running = sp1_seq_is_running(m.seq);
+    {
+        const bool seq_running = sp1_engine_is_running();
         if (seq_running != m.prev_seq_running) {
             m.prev_seq_running = seq_running;
             LOG_INF("Sequencer: %s", seq_running ? "PLAYING" : "STOPPED");
@@ -385,11 +378,10 @@ static smf_state_result running_run(void* o) {
             __atomic_store_n(
                 m.power_status_packed, batt_u8 | charging_bit | usb_bit, __ATOMIC_RELEASE);
         }
-        if (!m.audio_active && m.ui != nullptr) {
-            sp1_ui_mapper_set_power_state(m.ui,
-                                          clamped_batt,
-                                          m.power->is_charging(),
-                                          m.power->is_external_power_present());
+        if (!m.audio_active) {
+            sp1_engine_set_power_state(clamped_batt,
+                                       m.power->is_charging(),
+                                       m.power->is_external_power_present());
         }
     }
     sp1_audio_cycle_stats_t cyc_stats{};
@@ -420,7 +412,7 @@ static smf_state_result running_run(void* o) {
             ? __atomic_load_n(m.led_dup_count, __ATOMIC_RELAXED) : 0U;
         LOG_INF("Heartbeat: up=%lld s seq=%s underruns=%u(eio=%u slab=%u ov100=%u) cyc(last=%u avg=%u wmax=%u max=%u) gap=%uus saadc=%uus led(t=%u s=%u d=%u) stack(m=%u a=%u w=%u)",
                 static_cast<long long>(now_hb_ms / 1000),
-                (m.seq != nullptr && sp1_seq_is_running(m.seq)) ? "PLAY" : "STOP",
+                sp1_engine_is_running() ? "PLAY" : "STOP",
                 static_cast<unsigned int>(cyc_stats.underrun_count),
                 static_cast<unsigned int>(i2s_eio),
                 static_cast<unsigned int>(slab_to),
@@ -463,12 +455,10 @@ static smf_state_result running_run(void* o) {
 
 static void shutting_down_entry(void* o) {
     auto& m = smf::ctx<AppMachine>(o);
-    LOG_INF("SP-1 Drum Machine: Shutting down");
+    LOG_INF("%s: Shutting down", sp1_engine_name());
 
-    if (m.seq != nullptr) {
-        sp1_seq_stop(m.seq);
-        m.prev_seq_running = false;
-    }
+    sp1_engine_stop_transport();
+    m.prev_seq_running = false;
     sp1_hal_audio_set_mute(true);
     (void)sp1_hal_audio_stop();
 
@@ -497,12 +487,10 @@ static smf_state_result shutting_down_run(void* o) {
 
 static void deep_sleep_entry(void* o) {
     auto& m = smf::ctx<AppMachine>(o);
-    LOG_INF("SP-1 Drum Machine: DeepSleep — muting codecs and blanking LEDs");
+    LOG_INF("%s: DeepSleep — muting codecs and blanking LEDs", sp1_engine_name());
 
-    if (m.seq != nullptr) {
-        sp1_seq_stop(m.seq);
-        m.prev_seq_running = false;
-    }
+    sp1_engine_stop_transport();
+    m.prev_seq_running = false;
     sp1_hal_audio_set_mute(true);
     (void)sp1_hal_audio_stop();
     if (m.leds != nullptr) {
@@ -594,11 +582,9 @@ static smf_state_result deep_sleep_run(void* o) {
                                                      SP1_UI_POWER_RELEASE_DEBOUNCE_MS);
 
     if (wake_ready) {
-        LOG_INF("SP-1 Drum Machine: Function held 1.5 s — waking from soft-off standby");
+        LOG_INF("%s: Function held 1.5 s — waking from soft-off standby", sp1_engine_name());
         (void)sp1_hal_controls_init();
-        if (m.ui != nullptr) {
-            m.ui->initialized = false;
-        }
+        sp1_engine_reset_ui_latch();
         sp1_hal_audio_set_mute(false);
         m.soft_off_standby = false;
         m.runtime_started = false;

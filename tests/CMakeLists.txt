@@ -60,11 +60,16 @@ target_include_directories(sp1_dsp PUBLIC
 )
 target_link_libraries(sp1_dsp PUBLIC sp1_core PRIVATE sp1_strict_warnings)
 
-# Offline WAV + MIDI host simulator CLI
+# Offline WAV + MIDI host simulator CLIs (drum and dub variants)
 add_executable(sp1_sim
     "${SP1_REPO_ROOT}/sim/sp1_sim.c"
 )
 target_link_libraries(sp1_sim PRIVATE sp1_dsp sp1_core sp1_strict_warnings m)
+
+add_executable(sp1_dub_sim
+    "${SP1_REPO_ROOT}/sim/sp1_dub_sim.c"
+)
+target_link_libraries(sp1_dub_sim PRIVATE sp1_dsp sp1_core sp1_strict_warnings m)
 
 function(sp1_add_host_test target_name)
     add_executable(${target_name} ${ARGN})
@@ -95,6 +100,9 @@ sp1_add_host_test(test_dub_delay test_dub_delay.c)
 sp1_add_host_test(test_dub_voices test_dub_voices.c)
 sp1_add_host_test(test_dsp_cpp_compat test_dsp_cpp_compat.cpp)
 sp1_add_host_test(test_cycle_budget test_cycle_budget.c)
+sp1_add_host_test(test_dub_cycle_budget test_dub_cycle_budget.c)
+sp1_add_host_test(test_engine_drum test_engine_adapter.c "${SP1_REPO_ROOT}/src/core/engine_drum.c")
+sp1_add_host_test(test_engine_dub test_engine_adapter.c "${SP1_REPO_ROOT}/src/core/engine_dub.c")
 
 add_test(
     NAME test_sim_cli
@@ -103,5 +111,16 @@ add_test(
             --midi-csv "${CMAKE_CURRENT_BINARY_DIR}/sim_cli_smoke.csv"
             --duration-ms 500
             --bpm 120
+            --quiet
+)
+
+add_test(
+    NAME test_dub_sim_cli
+    COMMAND $<TARGET_FILE:sp1_dub_sim>
+            --wav "${CMAKE_CURRENT_BINARY_DIR}/dub_sim_cli_smoke.wav"
+            --midi-csv "${CMAKE_CURRENT_BINARY_DIR}/dub_sim_cli_smoke.csv"
+            --duration-ms 1000
+            --kit 0
+            --bpm 118
             --quiet
 )
