@@ -1,4 +1,6 @@
 #include "core/clock_sync.h"
+#include "core/dub_seq.h"
+#include "core/dub_ui_mapper.h"
 #include "core/euclid.h"
 #include "core/sequencer.h"
 #include "core/ui_mapper.h"
@@ -44,8 +46,19 @@ int main() {
     sp1_led_frame_t leds{};
     sp1_ui_mapper_render_leds(&ui, &seq, 2U, &leds);
     sp1_hal_leds_set_frame(&leds);
-
     sp1_seq_stop(&seq);
+
+    /* Also verify sp1-dub core headers compile and run cleanly from C++17 */
+    sp1_dub_seq_t dub_seq{};
+    sp1_dub_ui_mapper_t dub_ui{};
+    sp1_dub_seq_init(&dub_seq);
+    sp1_dub_ui_init(&dub_ui);
+    sp1_dub_seq_start(&dub_seq);
+    (void)sp1_dub_seq_process_block(&dub_seq, 0ULL, SP1_AUDIO_BLOCK_FRAMES,
+                                    trigs, SP1_SEQ_MAX_BLOCK_TRIGGERS);
+    sp1_dub_ui_render_leds(&dub_ui, &dub_seq, &leds);
+    sp1_dub_seq_stop(&dub_seq);
+
     sp1_hal_shutdown();
 
     std::printf("[PASS] test_core_cpp_compat\n");

@@ -40,6 +40,8 @@ add_library(sp1_core STATIC
     "${SP1_REPO_ROOT}/src/core/bass303_seq.c"
     "${SP1_REPO_ROOT}/src/core/sequencer.c"
     "${SP1_REPO_ROOT}/src/core/ui_mapper.c"
+    "${SP1_REPO_ROOT}/src/core/dub_seq.c"
+    "${SP1_REPO_ROOT}/src/core/dub_ui_mapper.c"
 )
 target_include_directories(sp1_core PUBLIC
     "${SP1_REPO_ROOT}/src"
@@ -84,6 +86,8 @@ sp1_add_host_test(test_clock_sync test_clock_sync.c)
 sp1_add_host_test(test_sequencer test_sequencer.c)
 sp1_add_host_test(test_bass303 test_bass303.c)
 sp1_add_host_test(test_ui_mapper test_ui_mapper.c)
+sp1_add_host_test(test_dub_seq test_dub_seq.c)
+sp1_add_host_test(test_dub_ui_mapper test_dub_ui_mapper.c)
 sp1_add_host_test(test_core_cpp_compat test_core_cpp_compat.cpp)
 sp1_add_host_test(test_drum_voices test_drum_voices.c)
 sp1_add_host_test(test_master_fx test_master_fx.c)
