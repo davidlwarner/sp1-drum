@@ -1,4 +1,5 @@
 #include "dsp/drum_voices.h"
+#include "dsp/dub_delay.h"
 #include "dsp/master_fx.h"
 #include "hal/sp1_hal.h"
 
@@ -7,9 +8,11 @@
 int main() {
     static sp1_drum_synth_t synth{};
     static sp1_master_fx_t fx{};
+    static sp1_dub_delay_t dub_dly{};
 
     sp1_drum_voices_init(&synth);
     sp1_master_fx_init(&fx);
+    sp1_dub_delay_init(&dub_dly);
 
     sp1_drum_voices_set_snare_morph(&synth, 0.25f);
     sp1_drum_voices_set_hat_decay(&synth, 0.50f);
@@ -54,6 +57,9 @@ int main() {
         &synth, &trig, 1U, main_l, main_r, send_l, send_r, SP1_AUDIO_BLOCK_FRAMES);
     sp1_master_fx_process_block(
         &fx, 6000U, main_l, main_r, send_l, send_r, pcm, SP1_AUDIO_BLOCK_FRAMES);
+    sp1_dub_delay_process_block(
+        &dub_dly, 6000U, main_l, main_r, send_l, send_r,
+        nullptr, nullptr, nullptr, nullptr, nullptr, pcm, SP1_AUDIO_BLOCK_FRAMES);
 
     bool non_zero = false;
     for (uint32_t i = 0U; i < SP1_AUDIO_BLOCK_SAMPLES; ++i) {

@@ -50,6 +50,7 @@ target_link_libraries(sp1_core PUBLIC sp1_hal_host PRIVATE sp1_strict_warnings)
 add_library(sp1_dsp STATIC
     "${SP1_REPO_ROOT}/src/dsp/drum_voices.c"
     "${SP1_REPO_ROOT}/src/dsp/master_fx.c"
+    "${SP1_REPO_ROOT}/src/dsp/dub_delay.c"
 )
 target_include_directories(sp1_dsp PUBLIC
     "${SP1_REPO_ROOT}/src"
@@ -85,6 +86,7 @@ sp1_add_host_test(test_ui_mapper test_ui_mapper.c)
 sp1_add_host_test(test_core_cpp_compat test_core_cpp_compat.cpp)
 sp1_add_host_test(test_drum_voices test_drum_voices.c)
 sp1_add_host_test(test_master_fx test_master_fx.c)
+sp1_add_host_test(test_dub_delay test_dub_delay.c)
 sp1_add_host_test(test_dsp_cpp_compat test_dsp_cpp_compat.cpp)
 sp1_add_host_test(test_cycle_budget test_cycle_budget.c)
 
