@@ -79,21 +79,19 @@ static inline float read_line_interp(const int16_t *buf, float pos) {
         i1 = 0U;
     }
     const float frac = wrapped - (float)i0;
-    const float s0 = (float)buf[i0] * 3.0518509e-5f; /* 1.0f / 32767.0f */
-    const float s1 = (float)buf[i1] * 3.0518509e-5f;
-    return s0 + ((s1 - s0) * frac);
+    const int32_t s0 = (int32_t)buf[i0];
+    const int32_t s1 = (int32_t)buf[i1];
+    return ((float)s0 + ((float)(s1 - s0) * frac)) * 3.0518509e-5f; /* 1.0f / 32767.0f */
+}
+
+/* Branchless conversion for signals already bounded to [-1.0f, +1.0f] by sp1_soft_clip(). */
+static inline int16_t clipped_to_i16(float x) {
+    return (int16_t)(x * 32767.0f);
 }
 
 static inline int16_t float_to_i16_sat(float x) {
     const float clamped = clampf_dub(x, -1.0f, 1.0f);
-    const float scaled = clamped * 32767.0f;
-    if (scaled >= 32767.0f) {
-        return 32767;
-    }
-    if (scaled <= -32767.0f) {
-        return -32767;
-    }
-    return (int16_t)scaled;
+    return (int16_t)(clamped * 32767.0f);
 }
 
 /* Block-rate 6 kHz Cytomic TPT SVF coefficient update (never called per-sample) */
@@ -560,6 +558,8 @@ static SP1_DUB_DELAY_NOINLINE float read_delay_line_6k_special(sp1_dub_delay_t *
 
 /* Execute one 6 kHz tick of the 4-line cross-routed tape delay matrix (NOINLINE for ICACHE) */
 static SP1_DUB_DELAY_NOINLINE void process_matrix_tick_6k(sp1_dub_delay_t *d,
+                                                          const float wow_blk[SP1_DUB_DELAY_LINES],
+                                                          float peak_line[SP1_DUB_DELAY_LINES],
                                                           float in_l,
                                                           float in_r,
                                                           float throw_l,
@@ -614,24 +614,19 @@ static SP1_DUB_DELAY_NOINLINE void process_matrix_tick_6k(sp1_dub_delay_t *d,
     const float send_r = in_r + (throw_r * throw_env);
     const float send_mono = 0.5f * (send_l + send_r);
 
-    /* Advance tape wow LFO (up to +/-24 samples = +/-4 ms @ 6 kHz) */
-    const uint32_t wow_phase = d->wow_phase + d->wow_phase_inc;
-    d->wow_phase = wow_phase;
-    const float wow_amp = SP1_DUB_DELAY_WOW_MAX_SAMPLES * d->wow_depth;
+    d->wow_phase += d->wow_phase_inc;
 
-    /* 1. Read and color all 4 lines */
+    /* 1. Read, 1-pole darken, and soft-clip saturate all 4 tape lines */
     float tap_out[SP1_DUB_DELAY_LINES];
     float fb_sig[SP1_DUB_DELAY_LINES];
     const float drive_gain = 1.0f + (1.15f * d->drive_res_norm);
-    const float svf_mix = 0.25f + (0.55f * d->drive_res_norm);
-    const float dry_mix = 1.0f - svf_mix;
     const float inv_drive_comp = 1.0f - (0.22f * d->drive_res_norm);
     const float lp_coeff = d->lp_coeff;
     const bool rev = d->reverse_active;
     const float max_tap_wow = SP1_DUB_DELAY_MAX_TAP_SAMPLES + SP1_DUB_DELAY_WOW_MAX_SAMPLES;
 
     for (uint32_t i = 0U; i < SP1_DUB_DELAY_LINES; ++i) {
-        const float wow = wow_amp * sp1_sine_lut(wow_phase + k_wow_phase_offset[i]);
+        const float wow = wow_blk[i];
         float raw;
         if (d->line_frozen[i] == 0U && !rev && d->xfade_rem[i] == 0U) {
             /* Fast inline forward tape read (99% of ticks) */
@@ -645,7 +640,7 @@ static SP1_DUB_DELAY_NOINLINE void process_matrix_tick_6k(sp1_dub_delay_t *d,
             raw = read_delay_line_6k_special(d, i, wow) * purge_gain;
         }
 
-        /* 1-pole darkening LPF */
+        /* 1-pole darkening LPF inside each line's tape feedback path */
         float lp = d->lp_state[i] + (lp_coeff * (raw - d->lp_state[i]));
 #if !defined(__ARM_FP) || (__ARM_FP == 0)
         if (fabsf(lp) < SP1_DSP_DENORMAL_FLOOR) {
@@ -654,38 +649,15 @@ static SP1_DUB_DELAY_NOINLINE void process_matrix_tick_6k(sp1_dub_delay_t *d,
 #endif
         d->lp_state[i] = lp;
 
-        /* 6 kHz resonant TPT SVF coloration (LP + subtle BP blend) */
-        sp1_svf_t *svf = &d->color_svf[i];
-        const float v3 = lp - svf->ic2eq;
-        const float v1 = (svf->a1 * svf->ic1eq) + (svf->a2 * v3);
-        const float v2 = svf->ic2eq + (svf->a2 * svf->ic1eq) + (svf->a3 * v3);
-        svf->ic1eq = (2.0f * v1) - svf->ic1eq;
-        svf->ic2eq = (2.0f * v2) - svf->ic2eq;
-#if !defined(__ARM_FP) || (__ARM_FP == 0)
-        if (fabsf(svf->ic1eq) < SP1_DSP_DENORMAL_FLOOR) { svf->ic1eq = 0.0f; }
-        if (fabsf(svf->ic2eq) < SP1_DSP_DENORMAL_FLOOR) { svf->ic2eq = 0.0f; }
-#endif
-        const float colored = (lp * dry_mix) + ((v2 + (0.25f * v1)) * svf_mix);
-
         /* Soft-clip tape saturation inside feedback path */
-        const float sat = sp1_soft_clip(colored * drive_gain) * inv_drive_comp;
-
+        const float sat = sp1_soft_clip(lp * drive_gain) * inv_drive_comp;
         tap_out[i] = sat;
         fb_sig[i] = sat * eff_fb;
 
-        /* Update per-line echo energy follower for Mode 1 Track LEDs */
-        const float abs_e = fabsf(sat) * 1.45f;
-        const float target_e = (abs_e > 1.0f) ? 1.0f : abs_e;
-        float e = d->energy[i];
-        if (target_e > e) {
-            e += 0.12f * (target_e - e);
-        } else {
-            e *= 0.9985f; /* ~450 ms smooth wearing-groove fade @ 6 kHz */
-            if (e < 1.0e-4f) {
-                e = 0.0f;
-            }
+        const float a = fabsf(sat);
+        if (a > peak_line[i]) {
+            peak_line[i] = a;
         }
-        d->energy[i] = e;
     }
 
     /* 2. Apply 5 cross-routing topologies to compute next write inputs */
@@ -738,7 +710,7 @@ static SP1_DUB_DELAY_NOINLINE void process_matrix_tick_6k(sp1_dub_delay_t *d,
         if (d->line_frozen[i] == 0U) {
             const float clipped = sp1_soft_clip(write_in[i] * purge_gain);
             uint32_t wp = d->write_pos[i];
-            d->buf[i][wp] = float_to_i16_sat(clipped);
+            d->buf[i][wp] = clipped_to_i16(clipped);
             wp++;
             if (wp >= SP1_DUB_DELAY_LINE_LEN) {
                 wp = 0U;
@@ -747,7 +719,7 @@ static SP1_DUB_DELAY_NOINLINE void process_matrix_tick_6k(sp1_dub_delay_t *d,
         }
     }
 
-    /* 4. Sum 4 lines into stereo wet bus (A/C left-leaning, B/D right-leaning) */
+    /* 4. Sum 4 lines into stereo wet bus and apply stereo 6 kHz resonant TPT SVF */
     float wl;
     float wr;
     if ((sp1_dub_route_t)d->route == SP1_DUB_ROUTE_STEREO_PARALLEL ||
@@ -761,12 +733,56 @@ static SP1_DUB_DELAY_NOINLINE void process_matrix_tick_6k(sp1_dub_delay_t *d,
              (0.12f * tap_out[2]) + (0.55f * tap_out[3]);
     }
 
-    *out_wet_l = sp1_soft_clip(wl);
-    *out_wet_r = sp1_soft_clip(wr);
+    const float svf_mix = 0.25f + (0.55f * d->drive_res_norm);
+    const float dry_mix = 1.0f - svf_mix;
+
+    sp1_svf_t *svf_l = &d->color_svf[0];
+    const float lv3 = wl - svf_l->ic2eq;
+    const float lv1 = (svf_l->a1 * svf_l->ic1eq) + (svf_l->a2 * lv3);
+    const float lv2 = svf_l->ic2eq + (svf_l->a2 * svf_l->ic1eq) + (svf_l->a3 * lv3);
+    svf_l->ic1eq = (2.0f * lv1) - svf_l->ic1eq;
+    svf_l->ic2eq = (2.0f * lv2) - svf_l->ic2eq;
+
+    sp1_svf_t *svf_r = &d->color_svf[1];
+    const float rv3 = wr - svf_r->ic2eq;
+    const float rv1 = (svf_r->a1 * svf_r->ic1eq) + (svf_r->a2 * rv3);
+    const float rv2 = svf_r->ic2eq + (svf_r->a2 * svf_r->ic1eq) + (svf_r->a3 * rv3);
+    svf_r->ic1eq = (2.0f * rv1) - svf_r->ic1eq;
+    svf_r->ic2eq = (2.0f * rv2) - svf_r->ic2eq;
+
+#if !defined(__ARM_FP) || (__ARM_FP == 0)
+    if (fabsf(svf_l->ic1eq) < SP1_DSP_DENORMAL_FLOOR) { svf_l->ic1eq = 0.0f; }
+    if (fabsf(svf_l->ic2eq) < SP1_DSP_DENORMAL_FLOOR) { svf_l->ic2eq = 0.0f; }
+    if (fabsf(svf_r->ic1eq) < SP1_DSP_DENORMAL_FLOOR) { svf_r->ic1eq = 0.0f; }
+    if (fabsf(svf_r->ic2eq) < SP1_DSP_DENORMAL_FLOOR) { svf_r->ic2eq = 0.0f; }
+#endif
+
+    *out_wet_l = sp1_soft_clip((wl * dry_mix) + ((lv2 + (0.25f * lv1)) * svf_mix));
+    *out_wet_r = sp1_soft_clip((wr * dry_mix) + ((rv2 + (0.25f * rv1)) * svf_mix));
+}
+
+static inline void update_block_energy(sp1_dub_delay_t *d,
+                                       const float peak_line[SP1_DUB_DELAY_LINES]) {
+    for (uint32_t i = 0U; i < SP1_DUB_DELAY_LINES; ++i) {
+        const float abs_e = peak_line[i] * 1.45f;
+        const float target_e = (abs_e > 1.0f) ? 1.0f : abs_e;
+        float e = d->energy[i];
+        if (target_e > e) {
+            e += 0.45f * (target_e - e);
+        } else {
+            e *= 0.985f; /* ~450 ms smooth wearing-groove fade @ 600 Hz block rate */
+            if (e < 1.0e-4f) {
+                e = 0.0f;
+            }
+        }
+        d->energy[i] = e;
+    }
 }
 
 /* Tight register-resident 48 kHz loop for real-time hardware PCM path (fits in 2 KB ICACHE) */
 static SP1_DUB_DELAY_NOINLINE void process_block_fast_pcm(sp1_dub_delay_t *d,
+                                                          const float wow_blk[SP1_DUB_DELAY_LINES],
+                                                          float peak_line[SP1_DUB_DELAY_LINES],
                                                           const float *in_dry_l,
                                                           const float *in_dry_r,
                                                           const float *in_send_l,
@@ -808,7 +824,7 @@ static SP1_DUB_DELAY_NOINLINE void process_block_fast_pcm(sp1_dub_delay_t *d,
             decim_cnt = 0U;
             prev_l = curr_l;
             prev_r = curr_r;
-            process_matrix_tick_6k(d,
+            process_matrix_tick_6k(d, wow_blk, peak_line,
                                    accum_in_l * SP1_DUB_DELAY_INV_DECIM,
                                    accum_in_r * SP1_DUB_DELAY_INV_DECIM,
                                    accum_thr_l * SP1_DUB_DELAY_INV_DECIM,
@@ -828,8 +844,8 @@ static SP1_DUB_DELAY_NOINLINE void process_block_fast_pcm(sp1_dub_delay_t *d,
         const float wet_gain = wet_gain_base * (1.0f - (duck_depth * in_duck_env[n]));
         const float mix_l = sp1_soft_clip(in_dry_l[n] + (wl * wet_gain));
         const float mix_r = sp1_soft_clip(in_dry_r[n] + (wr * wet_gain));
-        out_interleaved_pcm[n << 1U] = float_to_i16_sat(mix_l);
-        out_interleaved_pcm[(n << 1U) + 1U] = float_to_i16_sat(mix_r);
+        out_interleaved_pcm[n << 1U] = clipped_to_i16(mix_l);
+        out_interleaved_pcm[(n << 1U) + 1U] = clipped_to_i16(mix_r);
     }
 
     d->decim_cnt = decim_cnt;
@@ -865,6 +881,14 @@ void sp1_dub_delay_process_block(sp1_dub_delay_t *d,
     }
     update_target_taps(d, step_16th_frames);
 
+    /* Evaluate slow tape wow LFO (0.3..1.2 Hz) once per block (~600 Hz) */
+    float wow_blk[SP1_DUB_DELAY_LINES];
+    const float wow_amp = SP1_DUB_DELAY_WOW_MAX_SAMPLES * d->wow_depth;
+    for (uint32_t i = 0U; i < SP1_DUB_DELAY_LINES; ++i) {
+        wow_blk[i] = wow_amp * sp1_sine_lut(d->wow_phase + k_wow_phase_offset[i]);
+    }
+    float peak_line[SP1_DUB_DELAY_LINES] = { 0.0f, 0.0f, 0.0f, 0.0f };
+
     /* Fast real-time hardware path: PCM-only output, non-NULL inputs, no active Purge fade */
     if (d->purge_frames_rem == 0U &&
         out_l == NULL && out_r == NULL && out_interleaved_pcm != NULL &&
@@ -872,9 +896,13 @@ void sp1_dub_delay_process_block(sp1_dub_delay_t *d,
         in_send_l != NULL && in_send_r != NULL &&
         in_throw_l != NULL && in_throw_r != NULL &&
         in_duck_env != NULL) {
-        process_block_fast_pcm(d, in_dry_l, in_dry_r, in_send_l, in_send_r,
+        process_block_fast_pcm(d, wow_blk, peak_line,
+                               in_dry_l, in_dry_r, in_send_l, in_send_r,
                                in_throw_l, in_throw_r, in_duck_env,
                                out_interleaved_pcm, num_frames);
+        if (!d->purge_clearing) {
+            update_block_energy(d, peak_line);
+        }
         return;
     }
 
@@ -936,7 +964,7 @@ void sp1_dub_delay_process_block(sp1_dub_delay_t *d,
             d->accum_throw_l = 0.0f;
             d->accum_throw_r = 0.0f;
 
-            process_matrix_tick_6k(d,
+            process_matrix_tick_6k(d, wow_blk, peak_line,
                                    avg_in_l, avg_in_r,
                                    avg_thr_l, avg_thr_r,
                                    &d->curr_wet_l, &d->curr_wet_r);
@@ -962,5 +990,9 @@ void sp1_dub_delay_process_block(sp1_dub_delay_t *d,
             out_interleaved_pcm[n * 2U] = float_to_i16_sat(mix_l);
             out_interleaved_pcm[(n * 2U) + 1U] = float_to_i16_sat(mix_r);
         }
+    }
+
+    if (!d->purge_clearing && d->purge_frames_rem == 0U) {
+        update_block_energy(d, peak_line);
     }
 }

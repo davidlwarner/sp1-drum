@@ -112,12 +112,24 @@ static inline float onepole_g_48k(float cutoff_hz) {
     return x / (1.0f + x);
 }
 
+/* Fast control-rate exponential decay coeff: exp(-k / (sec * 48000)) ~= 1 - x + 0.5*x^2
+ * (accurate to <1e-5 for tau >= 2 ms, zero libm expf() stalls during fader sweeps). */
+static inline float fast_decay_coeff(float k_over_tau_sec) {
+    float x = k_over_tau_sec * SP1_DSP_INV_FS_HZ;
+    if (x < 0.0f) {
+        x = 0.0f;
+    } else if (x > 0.25f) {
+        x = 0.25f;
+    }
+    return 1.0f - x + (0.5f * x * x);
+}
+
 static void update_kick_coeffs(sp1_dub_kick_t *k, float bpm) {
     k->base_freq_hz = 36.0f + (34.0f * k->tune_param); /* 36..70 Hz */
     const float decay_sec = 0.080f + (0.370f * k->decay_param); /* 80..450 ms */
-    k->amp_decay_coeff = expf(-4.5f / (decay_sec * SP1_DSP_FS_HZ));
-    k->pitch_decay_coeff = expf(-1.0f / ((0.016f + (0.022f * k->punch_param)) * SP1_DSP_FS_HZ));
-    k->click_decay_coeff = expf(-1.0f / (0.0028f * SP1_DSP_FS_HZ));
+    k->amp_decay_coeff = fast_decay_coeff(4.5f / decay_sec);
+    k->pitch_decay_coeff = fast_decay_coeff(1.0f / (0.016f + (0.022f * k->punch_param)));
+    k->click_decay_coeff = fast_decay_coeff(1.0f / 0.0028f);
     k->pitch_span_hz = 70.0f + (150.0f * k->punch_param);
 
     /* Gentle 1-pole LP for Berlin thump (180 Hz) up to driven punch (2400 Hz) */
@@ -139,13 +151,13 @@ static void update_kick_coeffs(sp1_dub_kick_t *k, float bpm) {
     if (duck_sec > 0.320f) {
         duck_sec = 0.320f;
     }
-    k->duck_release_coeff = expf(-3.5f / (duck_sec * SP1_DSP_FS_HZ));
+    k->duck_release_coeff = fast_decay_coeff(3.5f / duck_sec);
 }
 
 static void update_chord_coeffs(sp1_dub_chord_t *c) {
     const float decay_sec = 0.055f + (0.745f * c->decay_param * c->decay_param); /* 55..800 ms */
-    c->amp_decay_coeff = expf(-4.5f / (decay_sec * SP1_DSP_FS_HZ));
-    c->filter_decay_coeff = expf(-5.5f / ((0.035f + (0.45f * c->decay_param)) * SP1_DSP_FS_HZ));
+    c->amp_decay_coeff = fast_decay_coeff(4.5f / decay_sec);
+    c->filter_decay_coeff = fast_decay_coeff(5.5f / (0.035f + (0.45f * c->decay_param)));
 
     uint32_t eng = (uint32_t)(c->engine_param * (float)SP1_DUB_ENGINE_COUNT);
     if (eng >= SP1_DUB_ENGINE_COUNT) {
@@ -171,9 +183,9 @@ static void update_chord_pitches(sp1_dub_chord_t *c) {
 
 static void update_sub_coeffs(sp1_dub_sub_t *s) {
     const float decay_sec = 0.080f + (0.720f * s->decay_param); /* 80..800 ms */
-    s->amp_decay_coeff = expf(-4.0f / (decay_sec * SP1_DSP_FS_HZ));
+    s->amp_decay_coeff = fast_decay_coeff(4.0f / decay_sec);
     const float slide_sec = 0.008f + (0.140f * s->slide_param); /* 8..148 ms */
-    s->slide_coeff = 1.0f - expf(-1.0f / (slide_sec * SP1_DSP_FS_HZ));
+    s->slide_coeff = 1.0f - fast_decay_coeff(1.0f / slide_sec);
 }
 
 static void update_perc_coeffs(sp1_dub_perc_t *p) {
@@ -182,8 +194,8 @@ static void update_perc_coeffs(sp1_dub_perc_t *p) {
         p->inc_hat[i] = sp1_hz_to_phase_inc(k_dub_hat_base_hz[i] * pitch_scale);
     }
     const float decay_sec = 0.020f + (0.280f * p->decay_param * p->decay_param); /* 20..300 ms */
-    p->amp_decay_coeff = expf(-4.5f / (decay_sec * SP1_DSP_FS_HZ));
-    p->rim_decay_coeff = expf(-4.5f / ((0.015f + (0.045f * p->decay_param)) * SP1_DSP_FS_HZ));
+    p->amp_decay_coeff = fast_decay_coeff(4.5f / decay_sec);
+    p->rim_decay_coeff = fast_decay_coeff(4.5f / (0.015f + (0.045f * p->decay_param)));
 
     const float cutoff_hz = 800.0f + (9200.0f * p->cutoff_param * p->cutoff_param);
     const float q = 1.2f + (2.5f * (1.0f - fabsf((p->morph_param * 2.0f) - 1.0f)));
@@ -735,14 +747,14 @@ static SP1_DUB_NOINLINE void render_chord_osc_chunk(sp1_dub_chord_t *c,
         case SP1_DUB_ENGINE_ORGAN: {
             for (uint32_t n = 0U; n < count; ++n) {
                 p0 += i0; p1 += i1; p2 += i2; p3 += i3;
-                const float o0 = sp1_soft_clip((sp1_sine_lut(p0) + (0.35f * sp1_sine_lut(p0 << 1U)) + (0.15f * sp1_sine_lut(p0 * 3U))) * 0.75f);
-                const float o1 = sp1_soft_clip((sp1_sine_lut(p1) + (0.35f * sp1_sine_lut(p1 << 1U)) + (0.15f * sp1_sine_lut(p1 * 3U))) * 0.75f);
-                const float o2 = sp1_soft_clip((sp1_sine_lut(p2) + (0.35f * sp1_sine_lut(p2 << 1U)) + (0.15f * sp1_sine_lut(p2 * 3U))) * 0.75f);
-                const float o3 = sp1_soft_clip((sp1_sine_lut(p3) + (0.35f * sp1_sine_lut(p3 << 1U)) + (0.15f * sp1_sine_lut(p3 * 3U))) * 0.75f);
-                const float even = o0 + o2;
-                const float odd  = o1 + o3;
-                osc_l[n] = (even * 0.34f) + (odd * 0.18f);
-                osc_r[n] = (even * 0.18f) + (odd * 0.34f);
+                const float o0 = sp1_sine_lut(p0) + (0.40f * sp1_sine_lut(p0 << 1U));
+                const float o1 = sp1_sine_lut(p1) + (0.40f * sp1_sine_lut(p1 << 1U));
+                const float o2 = sp1_sine_lut(p2) + (0.40f * sp1_sine_lut(p2 << 1U));
+                const float o3 = sp1_sine_lut(p3) + (0.40f * sp1_sine_lut(p3 << 1U));
+                const float even = (o0 + o2) * 0.65f;
+                const float odd  = (o1 + o3) * 0.65f;
+                osc_l[n] = sp1_soft_clip((even * 0.34f) + (odd * 0.18f));
+                osc_r[n] = sp1_soft_clip((even * 0.18f) + (odd * 0.34f));
             }
             break;
         }
@@ -810,6 +822,22 @@ static SP1_DUB_NOINLINE void render_chord_segment(sp1_dub_chord_t *c,
     bool in_attack = c->in_attack;
     bool active = true;
 
+    /* Compute shared stereo SVF coefficients once per segment (~600 Hz update rate) */
+    const float cutoff_hz = base_cut + (env_depth * filter_env);
+    dub_svf_set_params_local(&c->svf_l, cutoff_hz, q);
+    const float a1 = c->svf_l.a1;
+    const float a2 = c->svf_l.a2;
+    const float a3 = c->svf_l.a3;
+    c->svf_r.k = c->svf_l.k;
+    c->svf_r.a1 = a1;
+    c->svf_r.a2 = a2;
+    c->svf_r.a3 = a3;
+
+    float l_ic1 = c->svf_l.ic1eq;
+    float l_ic2 = c->svf_l.ic2eq;
+    float r_ic1 = c->svf_r.ic1eq;
+    float r_ic2 = c->svf_r.ic2eq;
+
     uint32_t pos = start;
     while (pos < end && active) {
         uint32_t chunk = end - pos;
@@ -817,39 +845,22 @@ static SP1_DUB_NOINLINE void render_chord_segment(sp1_dub_chord_t *c,
             chunk = 32U;
         }
 
-        /* Update stereo SVF coefficients once per 32-sample chunk (~1.5 kHz) */
-        const float cutoff_hz = base_cut + (env_depth * filter_env);
-        dub_svf_set_params_local(&c->svf_l, cutoff_hz, q);
-        dub_svf_set_params_local(&c->svf_r, cutoff_hz * 1.03f, q);
-
         /* Step 1: 4-voice oscillator bank */
         render_chord_osc_chunk(c, osc_l, osc_r, chunk);
 
-        /* Step 2: Stereo SVF + envelope + strip mix (register-resident) */
-        float l_ic1 = c->svf_l.ic1eq;
-        float l_ic2 = c->svf_l.ic2eq;
-        const float l_a1 = c->svf_l.a1;
-        const float l_a2 = c->svf_l.a2;
-        const float l_a3 = c->svf_l.a3;
-
-        float r_ic1 = c->svf_r.ic1eq;
-        float r_ic2 = c->svf_r.ic2eq;
-        const float r_a1 = c->svf_r.a1;
-        const float r_a2 = c->svf_r.a2;
-        const float r_a3 = c->svf_r.a3;
-
+        /* Step 2: Stereo SVF + envelope + strip mix (shared coeffs -> fewer FP regs) */
         for (uint32_t k = 0U; k < chunk; ++k) {
             const uint32_t idx = pos + k;
 
             const float lv3 = osc_l[k] - l_ic2;
-            const float lv1 = (l_a1 * l_ic1) + (l_a2 * lv3);
-            const float lv2 = l_ic2 + (l_a2 * l_ic1) + (l_a3 * lv3);
+            const float lv1 = (a1 * l_ic1) + (a2 * lv3);
+            const float lv2 = l_ic2 + (a2 * l_ic1) + (a3 * lv3);
             l_ic1 = (2.0f * lv1) - l_ic1;
             l_ic2 = (2.0f * lv2) - l_ic2;
 
             const float rv3 = osc_r[k] - r_ic2;
-            const float rv1 = (r_a1 * r_ic1) + (r_a2 * rv3);
-            const float rv2 = r_ic2 + (r_a2 * r_ic1) + (r_a3 * rv3);
+            const float rv1 = (a1 * r_ic1) + (a2 * rv3);
+            const float rv2 = r_ic2 + (a2 * r_ic1) + (a3 * rv3);
             r_ic1 = (2.0f * rv1) - r_ic1;
             r_ic2 = (2.0f * rv2) - r_ic2;
 
@@ -896,25 +907,22 @@ static SP1_DUB_NOINLINE void render_chord_segment(sp1_dub_chord_t *c,
             filter_env *= filt_decay;
         }
 
-#if !defined(__ARM_FP) || (__ARM_FP == 0)
-        if (fabsf(l_ic1) < SP1_DSP_DENORMAL_FLOOR) { l_ic1 = 0.0f; }
-        if (fabsf(l_ic2) < SP1_DSP_DENORMAL_FLOOR) { l_ic2 = 0.0f; }
-        if (fabsf(r_ic1) < SP1_DSP_DENORMAL_FLOOR) { r_ic1 = 0.0f; }
-        if (fabsf(r_ic2) < SP1_DSP_DENORMAL_FLOOR) { r_ic2 = 0.0f; }
-#endif
-        c->svf_l.ic1eq = l_ic1;
-        c->svf_l.ic2eq = l_ic2;
-        c->svf_r.ic1eq = r_ic1;
-        c->svf_r.ic2eq = r_ic2;
         c->filter_env = filter_env;
-
         pos += chunk;
     }
 
 #if !defined(__ARM_FP) || (__ARM_FP == 0)
+    if (fabsf(l_ic1) < SP1_DSP_DENORMAL_FLOOR) { l_ic1 = 0.0f; }
+    if (fabsf(l_ic2) < SP1_DSP_DENORMAL_FLOOR) { l_ic2 = 0.0f; }
+    if (fabsf(r_ic1) < SP1_DSP_DENORMAL_FLOOR) { r_ic1 = 0.0f; }
+    if (fabsf(r_ic2) < SP1_DSP_DENORMAL_FLOOR) { r_ic2 = 0.0f; }
     if (fabsf(tone_z_l) < SP1_DSP_DENORMAL_FLOOR) { tone_z_l = 0.0f; }
     if (fabsf(tone_z_r) < SP1_DSP_DENORMAL_FLOOR) { tone_z_r = 0.0f; }
 #endif
+    c->svf_l.ic1eq = l_ic1;
+    c->svf_l.ic2eq = l_ic2;
+    c->svf_r.ic1eq = r_ic1;
+    c->svf_r.ic2eq = r_ic2;
     c->amp_env = amp_env;
     c->filter_env = filter_env;
     c->in_attack = in_attack;
@@ -1185,15 +1193,19 @@ static SP1_DUB_NOINLINE void render_surface_block(sp1_dub_surface_t *sf,
     float crack_hp = sf->crackle_hp_z;
 
     const float hiss_gain = 0.004f + (0.032f * level);
-    const float thresh = 0.9992f - (0.0012f * level);
+    /* Threshold scaled for 12 kHz (4x fewer draws/sec -> same crackle rate) */
+    const float thresh = 0.9968f - (0.0048f * level);
     const float pos_imp = 0.65f * level;
     const float neg_imp = -0.45f * level;
+    float prev_s = ((hiss_lp - hiss_hp) * hiss_gain) + ((crack_lp - crack_hp) * 0.35f);
 
-    for (uint32_t n = 0U; n < num_frames; ++n) {
+    /* Band-limited tape hiss (~300 Hz..4.5 kHz) & vinyl crackle clocked at 12 kHz (4x) */
+    uint32_t n = 0U;
+    while (n < num_frames) {
         const float x = sp1_xorshift32_noise(&rng);
 
-        hiss_lp += 0.35f * (x - hiss_lp);
-        hiss_hp += 0.04f * (hiss_lp - hiss_hp);
+        hiss_lp += 0.65f * (x - hiss_lp);
+        hiss_hp += 0.14f * (hiss_lp - hiss_hp);
         const float hiss = (hiss_lp - hiss_hp) * hiss_gain;
 
         float imp = 0.0f;
@@ -1202,16 +1214,28 @@ static SP1_DUB_NOINLINE void render_surface_block(sp1_dub_surface_t *sf,
         } else if (x < -thresh) {
             imp = neg_imp;
         }
-        crack_lp += 0.42f * (imp - crack_lp);
-        crack_hp += 0.16f * (crack_lp - crack_hp);
-        const float s = hiss + ((crack_lp - crack_hp) * 0.35f);
+        crack_lp += 0.72f * (imp - crack_lp);
+        crack_hp += 0.38f * (crack_lp - crack_hp);
+        const float curr_s = hiss + ((crack_lp - crack_hp) * 0.35f);
 
-        const float dry = s * 0.65f;
-        const float snd = s * 0.35f;
-        out_dry_l[n] += dry;
-        out_dry_r[n] += dry;
-        out_send_l[n] += snd;
-        out_send_r[n] += snd;
+        uint32_t step_n = num_frames - n;
+        if (step_n > 4U) {
+            step_n = 4U;
+        }
+        const float ds = (curr_s - prev_s) * 0.25f;
+        float s = prev_s;
+        for (uint32_t k = 0U; k < step_n; ++k) {
+            s += ds;
+            const float dry = s * 0.65f;
+            const float snd = s * 0.35f;
+            const uint32_t idx = n + k;
+            out_dry_l[idx] += dry;
+            out_dry_r[idx] += dry;
+            out_send_l[idx] += snd;
+            out_send_r[idx] += snd;
+        }
+        prev_s = curr_s;
+        n += step_n;
     }
 
 #if !defined(__ARM_FP) || (__ARM_FP == 0)
