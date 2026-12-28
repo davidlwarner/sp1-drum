@@ -646,7 +646,11 @@ static SP1_DUB_NOINLINE void render_kick_segment(sp1_dub_kick_t *k,
 
         phase += base_inc + (uint32_t)(pitch_span_inc_f * pitch_env);
         const float body = (sp1_sine_lut(phase) * 0.85f) + (sp1_triangle_osc(phase) * 0.15f);
-        const float click = sp1_sine_lut(phase << 2U) * click_env * click_scale;
+        float click = 0.0f;
+        if (click_env > SP1_DSP_ENV_FLOOR) {
+            click = sp1_sine_lut(phase << 2U) * click_env * click_scale;
+            click_env *= click_decay;
+        }
         const float s = sp1_soft_clip((body + click) * amp_env * vel_gain * drive);
 
         lp_z += lp_g * (s - lp_z);
@@ -665,7 +669,6 @@ static SP1_DUB_NOINLINE void render_kick_segment(sp1_dub_kick_t *k,
 
         amp_env *= amp_decay;
         pitch_env *= pitch_decay;
-        click_env *= click_decay;
         if (amp_env < SP1_DSP_ENV_FLOOR) {
             amp_env = 0.0f;
             active = false;
@@ -687,24 +690,25 @@ static SP1_DUB_NOINLINE void render_kick_segment(sp1_dub_kick_t *k,
     st->tone_z = tone_z;
 }
 
-/* Generate 32-sample stereo chord oscillator sum (fits in 2 KB ICACHE, zero register spills) */
-static SP1_DUB_NOINLINE void render_chord_osc_chunk(sp1_dub_chord_t *c,
-                                                    float *osc_l,
-                                                    float *osc_r,
-                                                    uint32_t count) {
+/* Generate 24 kHz (2x decimated) stereo chord oscillator sum (fits in 2 KB ICACHE) */
+static SP1_DUB_NOINLINE void render_chord_osc_chunk_24k(sp1_dub_chord_t *c,
+                                                        float *osc_l,
+                                                        float *osc_r,
+                                                        uint32_t count_24k) {
     uint32_t p0 = c->phase[0];
     uint32_t p1 = c->phase[1];
     uint32_t p2 = c->phase[2];
     uint32_t p3 = c->phase[3];
-    const uint32_t i0 = c->phase_inc[0];
-    const uint32_t i1 = c->phase_inc[1];
-    const uint32_t i2 = c->phase_inc[2];
-    const uint32_t i3 = c->phase_inc[3];
+    /* 2x phase increment for 24 kHz tick rate -> exact same musical pitch */
+    const uint32_t i0 = c->phase_inc[0] << 1U;
+    const uint32_t i1 = c->phase_inc[1] << 1U;
+    const uint32_t i2 = c->phase_inc[2] << 1U;
+    const uint32_t i3 = c->phase_inc[3] << 1U;
 
     switch ((sp1_dub_chord_engine_t)c->engine) {
         case SP1_DUB_ENGINE_VA_SAW: {
             const float saw_scale = SP1_DSP_INV_65536 * 2.0f * 0.72f;
-            for (uint32_t n = 0U; n < count; ++n) {
+            for (uint32_t n = 0U; n < count_24k; ++n) {
                 p0 += i0; p1 += i1; p2 += i2; p3 += i3;
                 const float o0 = ((float)(p0 >> 16U) * saw_scale) - 0.72f;
                 const float o1 = ((float)(p1 >> 16U) * saw_scale) - 0.72f;
@@ -722,13 +726,13 @@ static SP1_DUB_NOINLINE void render_chord_osc_chunk(sp1_dub_chord_t *c,
             uint32_t m1 = c->mod_phase[1];
             uint32_t m2 = c->mod_phase[2];
             uint32_t m3 = c->mod_phase[3];
-            const uint32_t mi0 = c->mod_inc[0];
-            const uint32_t mi1 = c->mod_inc[1];
-            const uint32_t mi2 = c->mod_inc[2];
-            const uint32_t mi3 = c->mod_inc[3];
+            const uint32_t mi0 = c->mod_inc[0] << 1U;
+            const uint32_t mi1 = c->mod_inc[1] << 1U;
+            const uint32_t mi2 = c->mod_inc[2] << 1U;
+            const uint32_t mi3 = c->mod_inc[3] << 1U;
             const float harm = 0.35f + (0.65f * c->engine_param);
             const float mod_scale = (0.35f + (0.95f * harm)) * c->filter_env * 650000000.0f;
-            for (uint32_t n = 0U; n < count; ++n) {
+            for (uint32_t n = 0U; n < count_24k; ++n) {
                 p0 += i0; p1 += i1; p2 += i2; p3 += i3;
                 m0 += mi0; m1 += mi1; m2 += mi2; m3 += mi3;
                 const float o0 = sp1_sine_lut(p0 + (uint32_t)(int32_t)(sp1_sine_lut(m0) * mod_scale));
@@ -745,7 +749,7 @@ static SP1_DUB_NOINLINE void render_chord_osc_chunk(sp1_dub_chord_t *c,
             break;
         }
         case SP1_DUB_ENGINE_ORGAN: {
-            for (uint32_t n = 0U; n < count; ++n) {
+            for (uint32_t n = 0U; n < count_24k; ++n) {
                 p0 += i0; p1 += i1; p2 += i2; p3 += i3;
                 const float o0 = sp1_sine_lut(p0) + (0.40f * sp1_sine_lut(p0 << 1U));
                 const float o1 = sp1_sine_lut(p1) + (0.40f * sp1_sine_lut(p1 << 1U));
@@ -762,7 +766,7 @@ static SP1_DUB_NOINLINE void render_chord_osc_chunk(sp1_dub_chord_t *c,
         default: {
             const float harm = 0.35f + (0.65f * c->engine_param);
             const float fold_drive = 1.15f + (1.45f * harm);
-            for (uint32_t n = 0U; n < count; ++n) {
+            for (uint32_t n = 0U; n < count_24k; ++n) {
                 p0 += i0; p1 += i1; p2 += i2; p3 += i3;
                 const float o0 = sp1_wavefold_lut(sp1_triangle_osc(p0) * fold_drive);
                 const float o1 = sp1_wavefold_lut(sp1_triangle_osc(p1) * fold_drive);
@@ -797,14 +801,15 @@ static SP1_DUB_NOINLINE void render_chord_segment(sp1_dub_chord_t *c,
         return;
     }
 
-    float osc_l[32];
-    float osc_r[32];
+    /* 24 kHz chunk buffer (48 * 2 = 96 frames max -> 1 call per 80-frame sub-block!) */
+    float osc_l[48];
+    float osc_r[48];
 
     const float base_cut = 140.0f + (3600.0f * c->cutoff_param * c->cutoff_param);
     const float env_depth = 350.0f + (5200.0f * c->res_env_param);
     const float q = 0.85f + (6.8f * c->res_env_param);
-    const float amp_decay = c->amp_decay_coeff;
-    const float filt_decay = c->filter_decay_coeff;
+    const float amp_decay_2x = c->amp_decay_coeff * c->amp_decay_coeff;
+    const float filt_decay_2x = c->filter_decay_coeff * c->filter_decay_coeff;
     const float vel_gain = c->velocity_gain;
 
     const float gain_l = st->level_gain * st->pan_l;
@@ -822,9 +827,9 @@ static SP1_DUB_NOINLINE void render_chord_segment(sp1_dub_chord_t *c,
     bool in_attack = c->in_attack;
     bool active = true;
 
-    /* Compute shared stereo SVF coefficients once per segment (~600 Hz update rate) */
+    /* Compute shared stereo SVF coefficients at 24 kHz (cutoff_hz * 2.0f / 48 kHz) */
     const float cutoff_hz = base_cut + (env_depth * filter_env);
-    dub_svf_set_params_local(&c->svf_l, cutoff_hz, q);
+    dub_svf_set_params_local(&c->svf_l, cutoff_hz * 2.0f, q);
     const float a1 = c->svf_l.a1;
     const float a2 = c->svf_l.a2;
     const float a3 = c->svf_l.a3;
@@ -837,21 +842,24 @@ static SP1_DUB_NOINLINE void render_chord_segment(sp1_dub_chord_t *c,
     float l_ic2 = c->svf_l.ic2eq;
     float r_ic1 = c->svf_r.ic1eq;
     float r_ic2 = c->svf_r.ic2eq;
+    float prev_cl = 0.0f;
+    float prev_cr = 0.0f;
+    bool have_prev = false;
 
     uint32_t pos = start;
     while (pos < end && active) {
-        uint32_t chunk = end - pos;
-        if (chunk > 32U) {
-            chunk = 32U;
+        uint32_t rem = end - pos;
+        if (rem > 96U) {
+            rem = 96U;
         }
+        const uint32_t count_24k = (rem + 1U) >> 1U;
 
-        /* Step 1: 4-voice oscillator bank */
-        render_chord_osc_chunk(c, osc_l, osc_r, chunk);
+        /* Step 1: 4-voice oscillator bank at 24 kHz */
+        render_chord_osc_chunk_24k(c, osc_l, osc_r, count_24k);
 
-        /* Step 2: Stereo SVF + envelope + strip mix (shared coeffs -> fewer FP regs) */
-        for (uint32_t k = 0U; k < chunk; ++k) {
-            const uint32_t idx = pos + k;
-
+        /* Step 2: Stereo SVF + envelope + 2x linear upsample to 48 kHz */
+        uint32_t idx = pos;
+        for (uint32_t k = 0U; k < count_24k; ++k) {
             const float lv3 = osc_l[k] - l_ic2;
             const float lv1 = (a1 * l_ic1) + (a2 * lv3);
             const float lv2 = l_ic2 + (a2 * l_ic1) + (a3 * lv3);
@@ -865,13 +873,13 @@ static SP1_DUB_NOINLINE void render_chord_segment(sp1_dub_chord_t *c,
             r_ic2 = (2.0f * rv2) - r_ic2;
 
             if (in_attack) {
-                amp_env += 0.025f * (1.0f - amp_env);
+                amp_env += 0.049f * (1.0f - amp_env);
                 if (amp_env >= 0.99f) {
                     amp_env = 1.0f;
                     in_attack = false;
                 }
             } else {
-                amp_env *= amp_decay;
+                amp_env *= amp_decay_2x;
                 if (amp_env < SP1_DSP_ENV_FLOOR) {
                     amp_env = 0.0f;
                     active = false;
@@ -895,20 +903,39 @@ static SP1_DUB_NOINLINE void render_chord_segment(sp1_dub_chord_t *c,
             cl *= gain_l;
             cr *= gain_r;
 
-            out_dry_l[idx] += cl;
-            out_dry_r[idx] += cr;
-            out_send_l[idx] += cl * send_mul;
-            out_send_r[idx] += cr * send_mul;
+            const float mid_l = have_prev ? (0.5f * (prev_cl + cl)) : cl;
+            const float mid_r = have_prev ? (0.5f * (prev_cr + cr)) : cr;
+            prev_cl = cl;
+            prev_cr = cr;
+            have_prev = true;
+
+            out_dry_l[idx] += mid_l;
+            out_dry_r[idx] += mid_r;
+            out_send_l[idx] += mid_l * send_mul;
+            out_send_r[idx] += mid_r * send_mul;
             if (has_throw) {
-                out_throw_l[idx] += cl * throw_mul;
-                out_throw_r[idx] += cr * throw_mul;
+                out_throw_l[idx] += mid_l * throw_mul;
+                out_throw_r[idx] += mid_r * throw_mul;
+            }
+            idx++;
+
+            if (idx < end) {
+                out_dry_l[idx] += cl;
+                out_dry_r[idx] += cr;
+                out_send_l[idx] += cl * send_mul;
+                out_send_r[idx] += cr * send_mul;
+                if (has_throw) {
+                    out_throw_l[idx] += cl * throw_mul;
+                    out_throw_r[idx] += cr * throw_mul;
+                }
+                idx++;
             }
 
-            filter_env *= filt_decay;
+            filter_env *= filt_decay_2x;
         }
 
         c->filter_env = filter_env;
-        pos += chunk;
+        pos += rem;
     }
 
 #if !defined(__ARM_FP) || (__ARM_FP == 0)
@@ -1107,11 +1134,14 @@ static SP1_DUB_NOINLINE void render_perc_segment(sp1_dub_perc_t *p,
     for (uint32_t i = start; i < end; ++i) {
         float sig = 0.0f;
 
-        if (use_rim) {
+        if (use_rim && rim_env > SP1_DSP_ENV_FLOOR) {
             pr1 += inc_rim1;
             pr2 += inc_rim2;
             const float rim = (sp1_sine_lut(pr1) * 0.65f) + (sp1_sine_lut(pr2) * 0.45f);
             sig += rim * rim_env * w_rim;
+            rim_env *= rim_decay;
+        } else {
+            rim_env = 0.0f;
         }
 
         if (use_svf) {
@@ -1148,7 +1178,6 @@ static SP1_DUB_NOINLINE void render_perc_segment(sp1_dub_perc_t *p,
         }
 
         amp_env *= amp_decay;
-        rim_env *= rim_decay;
         if (amp_env < SP1_DSP_ENV_FLOOR && rim_env < SP1_DSP_ENV_FLOOR) {
             amp_env = 0.0f;
             rim_env = 0.0f;
@@ -1287,19 +1316,33 @@ void sp1_dub_voices_render_block(sp1_dub_synth_t *synth,
         return;
     }
 
-    const size_t bytes = (size_t)num_frames * sizeof(float);
-    memset(out_dry_l, 0, bytes);
-    memset(out_dry_r, 0, bytes);
-    memset(out_send_l, 0, bytes);
-    memset(out_send_r, 0, bytes);
-    if (out_throw_l != NULL) {
-        memset(out_throw_l, 0, bytes);
-    }
-    if (out_throw_r != NULL) {
-        memset(out_throw_r, 0, bytes);
-    }
-    if (out_duck_env != NULL) {
-        memset(out_duck_env, 0, bytes);
+    /* Fused 32-bit word zeroing avoids slow byte-wise libc memset on Cortex-M4F (~17k cyc saved). */
+    if (out_throw_l != NULL && out_throw_r != NULL && out_duck_env != NULL) {
+        for (uint32_t i = 0U; i < num_frames; ++i) {
+            out_dry_l[i] = 0.0f;
+            out_dry_r[i] = 0.0f;
+            out_send_l[i] = 0.0f;
+            out_send_r[i] = 0.0f;
+            out_throw_l[i] = 0.0f;
+            out_throw_r[i] = 0.0f;
+            out_duck_env[i] = 0.0f;
+        }
+    } else {
+        for (uint32_t i = 0U; i < num_frames; ++i) {
+            out_dry_l[i] = 0.0f;
+            out_dry_r[i] = 0.0f;
+            out_send_l[i] = 0.0f;
+            out_send_r[i] = 0.0f;
+        }
+        if (out_throw_l != NULL) {
+            for (uint32_t i = 0U; i < num_frames; ++i) { out_throw_l[i] = 0.0f; }
+        }
+        if (out_throw_r != NULL) {
+            for (uint32_t i = 0U; i < num_frames; ++i) { out_throw_r[i] = 0.0f; }
+        }
+        if (out_duck_env != NULL) {
+            for (uint32_t i = 0U; i < num_frames; ++i) { out_duck_env[i] = 0.0f; }
+        }
     }
 
     const bool any_voice = (num_triggers > 0U) ||

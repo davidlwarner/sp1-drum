@@ -792,6 +792,54 @@ static SP1_DUB_DELAY_NOINLINE void process_block_fast_pcm(sp1_dub_delay_t *d,
                                                           const float *in_duck_env,
                                                           int16_t *out_interleaved_pcm,
                                                           uint32_t num_frames) {
+    /* Hardware path: num_frames == 80 (multiple of 8) and decim_cnt == 0.
+     * Process 8 frames per outer tick -> zero decim branch and zero send/throw accum in inner loop. */
+    if (d->decim_cnt == 0U && (num_frames & 7U) == 0U) {
+        float prev_l = d->prev_wet_l;
+        float curr_l = d->curr_wet_l;
+        float prev_r = d->prev_wet_r;
+        float curr_r = d->curr_wet_r;
+        const float duck_depth = d->duck_depth;
+        const bool need_throw = d->throw_active || (d->throw_env > 0.0f);
+
+        for (uint32_t base = 0U; base < num_frames; base += 8U) {
+            const float avg_in_l = 0.5f * (in_send_l[base] + in_send_l[base + 4U]);
+            const float avg_in_r = 0.5f * (in_send_r[base] + in_send_r[base + 4U]);
+            const float avg_thr_l = need_throw ? (0.5f * (in_throw_l[base] + in_throw_l[base + 4U])) : 0.0f;
+            const float avg_thr_r = need_throw ? (0.5f * (in_throw_r[base] + in_throw_r[base + 4U])) : 0.0f;
+
+            prev_l = curr_l;
+            prev_r = curr_r;
+            process_matrix_tick_6k(d, wow_blk, peak_line,
+                                   avg_in_l, avg_in_r,
+                                   avg_thr_l, avg_thr_r,
+                                   &curr_l, &curr_r);
+
+            const float step_l = (curr_l - prev_l) * SP1_DUB_DELAY_INV_DECIM;
+            const float step_r = (curr_r - prev_r) * SP1_DUB_DELAY_INV_DECIM;
+            float wet_l = prev_l;
+            float wet_r = prev_r;
+            const float wet_gain_base = d->wet_smooth * d->purge_gain;
+
+            for (uint32_t k = 0U; k < 8U; ++k) {
+                const uint32_t n = base + k;
+                const float wet_gain = wet_gain_base * (1.0f - (duck_depth * in_duck_env[n]));
+                const float mix_l = sp1_soft_clip(in_dry_l[n] + (wet_l * wet_gain));
+                const float mix_r = sp1_soft_clip(in_dry_r[n] + (wet_r * wet_gain));
+                out_interleaved_pcm[n << 1U] = clipped_to_i16(mix_l);
+                out_interleaved_pcm[(n << 1U) + 1U] = clipped_to_i16(mix_r);
+                wet_l += step_l;
+                wet_r += step_r;
+            }
+        }
+
+        d->prev_wet_l = prev_l;
+        d->curr_wet_l = curr_l;
+        d->prev_wet_r = prev_r;
+        d->curr_wet_r = curr_r;
+        return;
+    }
+
     uint8_t decim_cnt = d->decim_cnt;
     float accum_in_l = d->accum_in_l;
     float accum_in_r = d->accum_in_r;
