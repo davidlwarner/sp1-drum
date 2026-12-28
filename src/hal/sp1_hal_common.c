@@ -364,3 +364,65 @@ bool sp1_midi_decode_ump32(uint32_t word0,
 
     return false;
 }
+
+/* ── Function (P0.27) Power Hold Debounce State ──────────────────────────── */
+
+void sp1_ui_power_hold_init(sp1_ui_power_hold_t *state, bool wait_for_initial_release) {
+    if (state == NULL) {
+        return;
+    }
+    state->hold_elapsed_ms = 0U;
+    state->release_bounce_ms = 0U;
+    state->holding = false;
+    state->wait_for_release = wait_for_initial_release;
+}
+
+bool sp1_ui_power_hold_update(sp1_ui_power_hold_t *state,
+                              bool fn_pressed,
+                              uint32_t dt_ms,
+                              uint32_t target_hold_ms,
+                              uint32_t release_debounce_ms) {
+    if (state == NULL) {
+        return false;
+    }
+
+    if (state->wait_for_release) {
+        if (fn_pressed) {
+            state->release_bounce_ms = 0U;
+        } else {
+            state->release_bounce_ms += dt_ms;
+            if (state->release_bounce_ms >= release_debounce_ms) {
+                state->wait_for_release = false;
+                state->holding = false;
+                state->hold_elapsed_ms = 0U;
+                state->release_bounce_ms = 0U;
+            }
+        }
+        return false;
+    }
+
+    if (fn_pressed) {
+        if (!state->holding) {
+            state->holding = true;
+            state->hold_elapsed_ms = 0U;
+            state->release_bounce_ms = 0U;
+        } else {
+            if (state->release_bounce_ms > 0U) {
+                state->hold_elapsed_ms += state->release_bounce_ms;
+                state->release_bounce_ms = 0U;
+            }
+            state->hold_elapsed_ms += dt_ms;
+        }
+        return (state->hold_elapsed_ms >= target_hold_ms);
+    }
+
+    if (state->holding) {
+        state->release_bounce_ms += dt_ms;
+        if (state->release_bounce_ms >= release_debounce_ms) {
+            state->holding = false;
+            state->hold_elapsed_ms = 0U;
+            state->release_bounce_ms = 0U;
+        }
+    }
+    return false;
+}

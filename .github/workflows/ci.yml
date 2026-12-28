@@ -133,9 +133,14 @@ jobs:
           PY
 
   arm-firmware:
-    name: ARM Firmware (stem_player) & Anti-Brick Gate
+    name: ARM Firmware (sp1-${{ matrix.app }}) & Anti-Brick Gate
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [drum, dub]
     env:
+      SP1_APP: ${{ matrix.app }}
       ZEPHYR_VERSION: v4.3.1
       ZEPHYR_SDK_VERSION: 0.17.4
     steps:
@@ -216,21 +221,22 @@ jobs:
           echo "ZEPHYR_BASE=${ZEPHYR_WS}/zephyr" >> "${GITHUB_ENV}"
           echo "${ZEPHYR_VENV}/bin" >> "${GITHUB_PATH}"
 
-      - name: Build stem_player firmware and enforce zero project warnings
+      - name: Build stem_player firmware (sp1-${{ matrix.app }}) and enforce zero project warnings
         run: |
           set -euo pipefail
-          LOG_FILE="${RUNNER_TEMP}/west-build.log"
-          CLEAN_LOG="${RUNNER_TEMP}/west-build-clean.log"
+          BUILD_DIR="build-${SP1_APP}"
+          LOG_FILE="${RUNNER_TEMP}/west-build-${SP1_APP}.log"
+          CLEAN_LOG="${RUNNER_TEMP}/west-build-${SP1_APP}-clean.log"
 
-          west build -b stem_player . --build-dir build -p auto 2>&1 | tee "${LOG_FILE}"
+          west build -b stem_player . --build-dir "${BUILD_DIR}" -p auto -- -DSP1_APP="${SP1_APP}" 2>&1 | tee "${LOG_FILE}"
 
           sed -r 's/\x1B\[[0-9;]*[a-zA-Z]//g' "${LOG_FILE}" > "${CLEAN_LOG}"
           if grep -En "(^| )(${GITHUB_WORKSPACE}/|(\./)?(app|src|drivers|subsys|include|boards)/)[^:]+:[0-9]+(:[0-9]+)?: warning:" "${CLEAN_LOG}"; then
-            echo "::error::Project compiler warnings detected during ARM firmware build."
+            echo "::error::Project compiler warnings detected during ARM firmware build (sp1-${SP1_APP})."
             exit 1
           fi
 
-      - name: Anti-Brick & Memory Safety Gate
+      - name: Anti-Brick & Memory Safety Gate (sp1-${{ matrix.app }})
         run: |
           python3 - <<'PY'
           import os
@@ -239,8 +245,9 @@ jobs:
           import subprocess
           import sys
 
-          ELF = "build/zephyr/zephyr.elf"
-          BIN = "build/zephyr/zephyr.bin"
+          APP = os.environ["SP1_APP"]
+          ELF = f"build-{APP}/zephyr/sp1-{APP}.elf"
+          BIN = f"build-{APP}/zephyr/sp1-{APP}.bin"
 
           SRAM_LIMIT = 131072        # 128 KB SRAM budget
           FLASH_LIMIT = 913408       # 892 KB slot0_partition (0x20000..0xFEFFF)
@@ -254,7 +261,7 @@ jobs:
 
           # 1. arm-zephyr-eabi-size: SRAM & Flash limits
           size_out = run(["arm-zephyr-eabi-size", ELF])
-          print("=== arm-zephyr-eabi-size ===")
+          print(f"=== arm-zephyr-eabi-size (sp1-{APP}) ===")
           print(size_out.strip())
           lines = [ln.strip() for ln in size_out.strip().splitlines() if ln.strip()]
           if len(lines) < 2:
@@ -309,13 +316,13 @@ jobs:
           if flash_load_count == 0:
               sys.exit("FAIL: no flash-backed LOAD program headers found in ELF")
 
-          # 3. Vector table check on zephyr.bin
-          print("\n=== Vector Table Check (zephyr.bin) ===")
+          # 3. Vector table check on sp1-<app>.bin
+          print(f"\n=== Vector Table Check (sp1-{APP}.bin) ===")
           if not os.path.isfile(BIN):
               sys.exit(f"FAIL: missing binary {BIN}")
           bin_size = os.path.getsize(BIN)
           if bin_size < 8 or bin_size > FLASH_LIMIT:
-              sys.exit(f"FAIL: zephyr.bin size {bin_size} B out of valid range [8, {FLASH_LIMIT}]")
+              sys.exit(f"FAIL: {BIN} size {bin_size} B out of valid range [8, {FLASH_LIMIT}]")
           with open(BIN, "rb") as f:
               msp, reset = struct.unpack("<II", f.read(8))
           print(f"BinSize={bin_size} B | MSP=0x{msp:08X} | Reset_Handler=0x{reset:08X}")
@@ -356,21 +363,22 @@ jobs:
 
           print("NVMC flash symbols: 0 (PASS)")
           print(f"Fatal fault handler: {fatal_handler_lines[0]} (PASS)")
-          print("\nALL ANTI-BRICK & MEMORY SAFETY GATES PASSED.")
+          print(f"\nALL ANTI-BRICK & MEMORY SAFETY GATES PASSED FOR sp1-{APP}.")
           PY
 
-      - name: Generate SHA-256 checksum
+      - name: Generate SHA-256 checksum (sp1-${{ matrix.app }}.bin)
         run: |
           set -euo pipefail
-          (cd build/zephyr && sha256sum zephyr.bin) > build/zephyr/zephyr.bin.sha256
-          cat build/zephyr/zephyr.bin.sha256
-          (cd build/zephyr && sha256sum -c zephyr.bin.sha256)
+          BIN_NAME="sp1-${SP1_APP}.bin"
+          (cd "build-${SP1_APP}/zephyr" && sha256sum "${BIN_NAME}") > "build-${SP1_APP}/zephyr/${BIN_NAME}.sha256"
+          cat "build-${SP1_APP}/zephyr/${BIN_NAME}.sha256"
+          (cd "build-${SP1_APP}/zephyr" && sha256sum -c "${BIN_NAME}.sha256")
 
-      - name: Upload firmware artifact
+      - name: Upload firmware artifact (sp1-${{ matrix.app }})
         uses: actions/upload-artifact@v7
         with:
-          name: sp1-drum-firmware
+          name: sp1-${{ matrix.app }}-firmware
           path: |
-            build/zephyr/zephyr.bin
-            build/zephyr/zephyr.bin.sha256
+            build-${{ matrix.app }}/zephyr/sp1-${{ matrix.app }}.bin
+            build-${{ matrix.app }}/zephyr/sp1-${{ matrix.app }}.bin.sha256
           if-no-files-found: error

@@ -255,27 +255,6 @@ void sp1_ui_mapper_render_leds(sp1_ui_mapper_t *ui,
                                uint32_t dt_ms,
                                sp1_led_frame_t *out_frame);
 
-/* ── Function (P0.27) Power Hold & Release-Bounce Debounce State ─────────── */
-
-#define SP1_UI_POWER_HOLD_SHUTDOWN_MS       3000U   /* 3.0 s Function hold while stopped */
-#define SP1_UI_POWER_HOLD_WAKE_MS           1500U   /* 1.5 s Function hold to power on */
-#define SP1_UI_POWER_RELEASE_DEBOUNCE_MS    40U     /* 40 ms release debounce against bounce */
-
-typedef struct {
-    uint32_t hold_elapsed_ms;
-    uint32_t release_bounce_ms;
-    bool holding;
-    bool wait_for_release;
-} sp1_ui_power_hold_t;
-
-void sp1_ui_power_hold_init(sp1_ui_power_hold_t *state, bool wait_for_initial_release);
-
-bool sp1_ui_power_hold_update(sp1_ui_power_hold_t *state,
-                              bool fn_pressed,
-                              uint32_t dt_ms,
-                              uint32_t target_hold_ms,
-                              uint32_t release_debounce_ms);
-
 #ifdef __cplusplus
 }
 #endif

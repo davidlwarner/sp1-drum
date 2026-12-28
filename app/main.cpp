@@ -88,11 +88,6 @@ static midi::MidiController g_midi;
 static leds::Leds g_leds;
 static power::PowerManager g_power;
 
-/* Static RAM: ~808 B sequencer + ~248 B UI mapper + ~520 B synth + ~49,352 B master FX */
-static sp1_sequencer_t g_sequencer;
-static sp1_ui_mapper_t g_ui_mapper;
-static sp1_drum_synth_t g_drum_synth;
-static sp1_master_fx_t g_master_fx;
 static uint64_t g_audio_frame_counter = 0ULL;
 static uint32_t g_audio_ctrl_decim = 0U;
 static uint32_t g_led_track_packed = 0U;
@@ -101,9 +96,8 @@ static uint32_t g_led_frame_seq = 0U; /* even=stable, odd=write in progress */
 static uint32_t g_led_tear_count = 0U;
 static uint32_t g_led_dup_count = 0U;
 static uint32_t g_led_skip_count = 0U;
-static uint32_t g_target_volume = SP1_UI_VOLUME_DEFAULT;
+static uint32_t g_target_volume = SP1_ENGINE_VOLUME_DEFAULT;
 static uint32_t g_power_status_packed = 255U;
-static uint8_t g_applied_kit_seq = 0U;
 static int g_main_wdt_channel = -1;
 
 /* Per-stage DWT CYCCNT profiler (measured per 80-frame sub-block; budget = 106,667 cyc @ 64 MHz) */
@@ -123,30 +117,16 @@ struct StagePerf {
     uint32_t max_led;
     uint32_t max_fx;
     uint32_t max_total;
-    uint32_t peak_flags; /* bit0=K 1=S 2=H 3=B 4=Siren 5=Stut 6=CtrlTick 7=LedTick 8=Crush 9=DelayWet */
+    uint32_t peak_flags;
 };
 static StagePerf g_stage_perf{};
 static uint32_t g_stage_perf_seq = 0U; /* even=stable, odd=write in progress */
 static uint32_t g_perf_reset_req = 0U; /* 1=reset requested by shell */
 
 /* Compact UI/LED snapshot updated inside g_led_frame_seq seqlock for race-free `leds` shell cmd */
-struct LedUiSnap {
-    uint8_t mode;
-    uint8_t seq_running;
-    uint8_t siren_active;
-    uint8_t stutter_div;
-    uint8_t muted_mask;
-    uint8_t focused_track;
-    uint8_t meter_style;
-    uint8_t pad;
-    uint32_t volume_hud_ms;
-    uint32_t mode_toast_ms;
-    uint32_t battery_toast_ms;
-    uint32_t meter_ms;
-};
-static LedUiSnap g_led_ui_snap{};
+static sp1_engine_ui_snap_t g_led_ui_snap{};
 
-static inline uint32_t perf_cyccnt_read(void) {
+static uint32_t perf_cyccnt_read(void) {
 #if defined(__ARM_ARCH_7EM__)
     return *reinterpret_cast<volatile const uint32_t *>(0xE0001004UL);
 #else
@@ -156,12 +136,6 @@ static inline uint32_t perf_cyccnt_read(void) {
 
 static constexpr uint32_t kAudioCtrlDecimBlocks = 12U; /* 12 * 80 frames = 960 frames = 20 ms (50 Hz) */
 static constexpr uint32_t kAudioCtrlCadenceMs = 20U;
-
-/* Static RAM: 4 * 96 * 4 B = 1536 B audio callback float block buffers */
-static float g_dsp_main_l[SP1_AUDIO_BLOCK_FRAMES];
-static float g_dsp_main_r[SP1_AUDIO_BLOCK_FRAMES];
-static float g_dsp_send_l[SP1_AUDIO_BLOCK_FRAMES];
-static float g_dsp_send_r[SP1_AUDIO_BLOCK_FRAMES];
 
 // ── 48 kHz Hard-RT Audio Render Callback (96 frames / 2.0 ms) ───
 
@@ -192,115 +166,35 @@ static void sp1_audio_render_cb(int16_t *interleaved_stereo,
         const float batt_norm = static_cast<float>(pwr_w & 0xFFU) * (1.0f / 255.0f);
         const bool charging = (pwr_w & (1U << 8U)) != 0U;
         const bool usb_present = (pwr_w & (1U << 9U)) != 0U;
-        sp1_ui_mapper_set_power_state(&g_ui_mapper, batt_norm, charging, usb_present);
+        sp1_engine_set_power_state(batt_norm, charging, usb_present);
 
-        const bool was_running = sp1_seq_is_running(&g_sequencer);
         sp1_controls_snapshot_t snap{};
         sp1_hal_controls_poll(&snap);
-        sp1_ui_mapper_update(&g_ui_mapper, &g_sequencer, &snap);
-        if (was_running && !sp1_seq_is_running(&g_sequencer)) {
-            sp1_drum_voices_release_bass(&g_drum_synth);
-        }
+        sp1_engine_poll_ui(&snap, kAudioCtrlCadenceMs);
 
-        const sp1_ui_dsp_params_t *dsp = sp1_ui_mapper_get_dsp_params(&g_ui_mapper);
-        if (dsp != nullptr) {
-            if (dsp->kit_change_seq != g_applied_kit_seq) {
-                sp1_drum_voices_load_kit(&g_drum_synth, dsp->active_kit);
-                g_applied_kit_seq = dsp->kit_change_seq;
-            }
-            for (uint8_t t = 0U; t < SP1_SEQ_NUM_TRACKS; ++t) {
-                for (uint8_t p = 0U; p < SP1_UI_NUM_VOICE_PARAMS; ++p) {
-                    sp1_drum_voices_set_voice_param(
-                        &g_drum_synth, t, p, dsp->voice_params[t][p]);
-                }
-                sp1_drum_voices_set_track_mix(&g_drum_synth,
-                                              t,
-                                              dsp->track_level[t],
-                                              dsp->track_pan[t],
-                                              dsp->track_delay_send[t],
-                                              dsp->track_tone[t]);
-            }
-            sp1_drum_voices_set_bass_extra(&g_drum_synth,
-                                           dsp->bass_wave_blend,
-                                           dsp->bass_accent_amt,
-                                           dsp->bass_drive);
-
-            sp1_siren_config_t siren_cfg{};
-            siren_cfg.gate = dsp->siren_gate;
-            siren_cfg.wave = dsp->siren_wave;
-            siren_cfg.retrig_seq = dsp->siren_retrig_seq;
-            siren_cfg.sweep_to_tune = dsp->siren_sweep_to_tune;
-            siren_cfg.lfo_sync = dsp->siren_lfo_sync;
-            siren_cfg.tune = dsp->siren_pitch;
-            siren_cfg.lfo_rate = dsp->siren_lfo_rate;
-            siren_cfg.sweep = dsp->siren_sweep;
-            siren_cfg.decay_throw = dsp->siren_delay_send;
-            siren_cfg.bpm_x100 = sp1_seq_get_bpm_x100(&g_sequencer);
-            sp1_drum_voices_set_siren_ex(&g_drum_synth, &siren_cfg);
-
-            sp1_master_fx_set_dj_filter(&g_master_fx, dsp->dj_filter_pos, dsp->dj_resonance_q);
-            sp1_master_fx_set_stutter(
-                &g_master_fx, static_cast<sp1_stutter_div_t>(dsp->stutter_div));
-            sp1_master_fx_set_bitcrusher(&g_master_fx, dsp->crush_amount);
-            sp1_master_fx_set_dub_delay(
-                &g_master_fx, dsp->dub_delay_wet, dsp->dub_delay_feedback);
-            sp1_master_fx_set_dub_delay_time(
-                &g_master_fx, dsp->dub_delay_time, dsp->dub_delay_free_dragging);
-            sp1_master_fx_set_siren_throw(
-                &g_master_fx, dsp->siren_gate, dsp->siren_delay_send);
-
-            __atomic_store_n(&g_target_volume,
-                             static_cast<uint32_t>(dsp->master_volume),
-                             __ATOMIC_RELEASE);
-        }
+        __atomic_store_n(&g_target_volume,
+                         static_cast<uint32_t>(sp1_engine_get_master_volume()),
+                         __ATOMIC_RELEASE);
         cyc_ctrl = perf_cyccnt_read() - t0;
     }
 
-    const uint32_t seq_t0 = perf_cyccnt_read();
-    sp1_seq_trigger_event_t triggers[SP1_SEQ_MAX_BLOCK_TRIGGERS];
-    const uint32_t trig_count = sp1_seq_process_block(&g_sequencer,
-                                                      g_audio_frame_counter,
-                                                      block_frames,
-                                                      triggers,
-                                                      SP1_SEQ_MAX_BLOCK_TRIGGERS);
-    sp1_ui_mapper_on_triggers(&g_ui_mapper, triggers, trig_count);
-    const uint32_t cyc_seq = perf_cyccnt_read() - seq_t0;
+    sp1_engine_stage_cycles_t stage{};
+    sp1_engine_render_block(g_audio_frame_counter,
+                            block_frames,
+                            interleaved_stereo,
+                            perf_cyccnt_read,
+                            &stage);
 
-    uint32_t block_flags = 0U;
-    if (g_drum_synth.kick.active) block_flags |= (1U << 0U);
-    if (g_drum_synth.snare.active) block_flags |= (1U << 1U);
-    if (g_drum_synth.hat.active) block_flags |= (1U << 2U);
-    if (g_drum_synth.bass.active) block_flags |= (1U << 3U);
-    if (g_drum_synth.siren.gate || g_drum_synth.siren.active) block_flags |= (1U << 4U);
-    for (uint32_t i = 0U; i < trig_count; ++i) {
-        if (triggers[i].track < SP1_SEQ_NUM_TRACKS) {
-            block_flags |= (1U << triggers[i].track);
-        }
-    }
-    if (g_ui_mapper.dsp.stutter_div != 0U) block_flags |= (1U << 5U);
+    uint32_t block_flags = stage.block_flags;
     if (run_ctrl_tick) block_flags |= (1U << 6U);
     if (run_led_tick) block_flags |= (1U << 7U);
-    if (g_ui_mapper.dsp.crush_amount > 0.01f) block_flags |= (1U << 8U);
-    if (g_ui_mapper.dsp.dub_delay_wet > 0.01f) block_flags |= (1U << 9U);
-
-    const uint32_t vox_t0 = perf_cyccnt_read();
-    sp1_drum_voices_render_block(&g_drum_synth,
-                                 triggers,
-                                 trig_count,
-                                 g_dsp_main_l,
-                                 g_dsp_main_r,
-                                 g_dsp_send_l,
-                                 g_dsp_send_r,
-                                 block_frames);
-    const uint32_t cyc_voices = perf_cyccnt_read() - vox_t0;
 
     uint32_t cyc_led = 0U;
     if (run_led_tick) {
         const uint32_t led_t0 = perf_cyccnt_read();
-        sp1_ui_mapper_set_siren_visual(
-            &g_ui_mapper, sp1_drum_voices_get_siren_lfo_level(&g_drum_synth));
         sp1_led_frame_t led_frame{};
-        sp1_ui_mapper_render_leds(&g_ui_mapper, &g_sequencer, kAudioCtrlCadenceMs, &led_frame);
+        sp1_engine_ui_snap_t ui_snap{};
+        sp1_engine_render_leds(kAudioCtrlCadenceMs, &led_frame, &ui_snap);
         const uint32_t track_w =
             static_cast<uint32_t>(led_frame.track[0]) |
             (static_cast<uint32_t>(led_frame.track[1]) << 8U) |
@@ -311,26 +205,6 @@ static void sp1_audio_render_cb(int16_t *interleaved_stereo,
             (static_cast<uint32_t>(led_frame.play[1]) << 8U) |
             (static_cast<uint32_t>(led_frame.play[2]) << 16U) |
             (static_cast<uint32_t>(led_frame.play[3]) << 24U);
-        uint8_t muted_mask = 0U;
-        for (uint8_t t = 0U; t < SP1_SEQ_NUM_TRACKS; ++t) {
-            if (sp1_seq_is_track_muted(&g_sequencer, t)) {
-                muted_mask |= static_cast<uint8_t>(1U << t);
-            }
-        }
-        const LedUiSnap ui_snap = {
-            static_cast<uint8_t>(g_ui_mapper.mode),
-            sp1_seq_is_running(&g_sequencer) ? static_cast<uint8_t>(1U) : static_cast<uint8_t>(0U),
-            g_ui_mapper.siren_active ? static_cast<uint8_t>(1U) : static_cast<uint8_t>(0U),
-            g_ui_mapper.dsp.stutter_div,
-            muted_mask,
-            g_ui_mapper.focused_track,
-            static_cast<uint8_t>(g_ui_mapper.meter_style),
-            0U,
-            g_ui_mapper.volume_hud_ms,
-            g_ui_mapper.mode_toast_ms,
-            g_ui_mapper.battery_toast_ms,
-            g_ui_mapper.meter_ms,
-        };
         const uint32_t s = __atomic_load_n(&g_led_frame_seq, __ATOMIC_RELAXED);
         __atomic_store_n(&g_led_frame_seq, s + 1U, __ATOMIC_RELEASE); /* odd = writing */
         __atomic_store_n(&g_led_track_packed, track_w, __ATOMIC_RELEASE);
@@ -340,18 +214,9 @@ static void sp1_audio_render_cb(int16_t *interleaved_stereo,
         cyc_led = perf_cyccnt_read() - led_t0;
     }
 
-    const uint32_t fx_t0 = perf_cyccnt_read();
-    const uint32_t step_16th_frames =
-        sp1_clock_get_step_frames(sp1_seq_clock_const(&g_sequencer));
-    sp1_master_fx_process_block(&g_master_fx,
-                                step_16th_frames,
-                                g_dsp_main_l,
-                                g_dsp_main_r,
-                                g_dsp_send_l,
-                                g_dsp_send_r,
-                                interleaved_stereo,
-                                block_frames);
-    const uint32_t cyc_fx = perf_cyccnt_read() - fx_t0;
+    const uint32_t cyc_seq = stage.cyc_seq;
+    const uint32_t cyc_voices = stage.cyc_voices;
+    const uint32_t cyc_fx = stage.cyc_fx;
     const uint32_t cyc_total = perf_cyccnt_read() - cb_t0;
 
     const uint32_t ps = __atomic_load_n(&g_stage_perf_seq, __ATOMIC_RELAXED);
@@ -490,7 +355,7 @@ static bool start_sp1_runtime(void) {
     // Seed initial LED frame immediately so hardware shows stopped sequencer state.
     {
         sp1_led_frame_t init_leds{};
-        sp1_ui_mapper_render_leds(&g_ui_mapper, &g_sequencer, 0U, &init_leds);
+        sp1_engine_render_leds(0U, &init_leds, nullptr);
         const uint32_t track_w =
             static_cast<uint32_t>(init_leds.track[0]) |
             (static_cast<uint32_t>(init_leds.track[1]) << 8U) |
@@ -555,7 +420,7 @@ int main(void) {
         run_boot_led_sweep(main_wdt);
     }
 
-    LOG_INF("SP-1 Euclidean Drum Machine Booting...");
+    LOG_INF("%s booting...", sp1_engine_name());
 
     // ── MIDI controller (register ops before enabling USB) ──────
     g_midi.midi_dev = midi_dev;
@@ -577,18 +442,14 @@ int main(void) {
     }
     core::watchdog::feed(main_wdt);
 
-    // ── Portable SP-1 Core, 4-Voice Drum Synth, Master FX & HAL ─
+    // ── Portable SP-1 Core, Synth, FX & HAL ─────────────────────
     if (sp1_hal_init() < 0) {
         LOG_WRN("SP-1 HAL init returned error");
     }
-    sp1_seq_init(&g_sequencer);
-    sp1_ui_mapper_init(&g_ui_mapper);
-    sp1_drum_voices_init(&g_drum_synth);
-    sp1_master_fx_init(&g_master_fx);
+    sp1_engine_init();
     g_audio_frame_counter = 0ULL;
     g_audio_ctrl_decim = 0U;
-    g_applied_kit_seq = 0U;
-    __atomic_store_n(&g_target_volume, SP1_UI_VOLUME_DEFAULT, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_target_volume, SP1_ENGINE_VOLUME_DEFAULT, __ATOMIC_RELEASE);
     __atomic_store_n(&g_power_status_packed, 255U, __ATOMIC_RELEASE);
     core::watchdog::feed(main_wdt);
 
@@ -597,10 +458,6 @@ int main(void) {
     machine.midi = &g_midi;
     machine.leds = &g_leds;
     machine.power = &g_power;
-    machine.seq = &g_sequencer;
-    machine.ui = &g_ui_mapper;
-    machine.synth = &g_drum_synth;
-    machine.fx = &g_master_fx;
     machine.led_track_packed = &g_led_track_packed;
     machine.led_play_packed = &g_led_play_packed;
     machine.led_frame_seq = &g_led_frame_seq;
@@ -613,7 +470,7 @@ int main(void) {
     machine.main_watchdog_channel = main_wdt;
     machine.audio_active = false;
     machine.runtime_started = false;
-    machine.applied_volume = SP1_UI_VOLUME_DEFAULT;
+    machine.applied_volume = SP1_ENGINE_VOLUME_DEFAULT;
 
     LOG_INF("Boot init complete, entering standalone HSM");
     app::run(machine);
@@ -738,7 +595,7 @@ static int cmd_leds_show(const struct shell *sh, size_t argc, char **argv) {
     uint32_t track_w = 0U;
     uint32_t play_w = 0U;
     uint32_t seq_v = 0U;
-    LedUiSnap ui{};
+    sp1_engine_ui_snap_t ui{};
     bool ok = false;
     for (uint32_t attempt = 0U; attempt < 5U; ++attempt) {
         const uint32_t s0 = __atomic_load_n(&g_led_frame_seq, __ATOMIC_ACQUIRE);
@@ -760,11 +617,12 @@ static int cmd_leds_show(const struct shell *sh, size_t argc, char **argv) {
         return -EAGAIN;
     }
 
-    shell_print(sh, "mode=%u seq=%s siren=%u stut=%u muted=0x%x focus=%u",
+    shell_print(sh, "app=%s mode=%u seq=%s ovl=%u aux=%u muted=0x%x focus=%u",
+                sp1_engine_name(),
                 static_cast<unsigned int>(ui.mode),
                 (ui.seq_running != 0U) ? "PLAY" : "STOP",
-                static_cast<unsigned int>(ui.siren_active),
-                static_cast<unsigned int>(ui.stutter_div),
+                static_cast<unsigned int>(ui.overlay_active),
+                static_cast<unsigned int>(ui.aux_state),
                 static_cast<unsigned int>(ui.muted_mask),
                 static_cast<unsigned int>(ui.focused_track));
     shell_print(sh, "overlays: vol_ms=%u mode_ms=%u batt_ms=%u meter=%u(%ums)",

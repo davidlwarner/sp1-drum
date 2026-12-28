@@ -6,10 +6,8 @@
 
 #include "Leds.hpp"
 #include "MidiController.hpp"
-#include "core/sequencer.h"
-#include "core/ui_mapper.h"
-#include "dsp/drum_voices.h"
-#include "dsp/master_fx.h"
+#include "core/engine_api.h"
+#include "hal/hal_controls.h"
 
 namespace power { class PowerManager; }
 
@@ -28,10 +26,6 @@ struct AppMachine {
     midi::MidiController* midi = nullptr;
     leds::Leds* leds = nullptr;
     power::PowerManager* power = nullptr;
-    sp1_sequencer_t* seq = nullptr;
-    sp1_ui_mapper_t* ui = nullptr;
-    sp1_drum_synth_t* synth = nullptr;
-    sp1_master_fx_t* fx = nullptr;
     const uint32_t* led_track_packed = nullptr;
     const uint32_t* led_play_packed = nullptr;
     const uint32_t* led_frame_seq = nullptr;
@@ -45,7 +39,7 @@ struct AppMachine {
     int main_watchdog_channel = -1;
     bool audio_active = false;
     bool runtime_started = false;
-    uint8_t applied_volume = SP1_UI_VOLUME_DEFAULT;
+    uint8_t applied_volume = SP1_ENGINE_VOLUME_DEFAULT;
     uint64_t fallback_frame_counter = 0ULL;
 
     // 1.5-second hold-to-power-on gate (SYSTEM_OFF GPIO wake without USB VBUS)

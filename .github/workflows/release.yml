@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   verify:
-    name: Host Tests & Hardened ARM Build
+    name: Host Tests & Hardened ARM Builds (drum + dub)
     permissions:
       contents: read
     uses: ./.github/workflows/ci.yml
@@ -22,17 +22,24 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Download verified firmware artifact
+      - name: Download verified sp1-drum firmware artifact
         uses: actions/download-artifact@v8
         with:
           name: sp1-drum-firmware
           path: dist
 
-      - name: Verify firmware SHA-256 checksum
+      - name: Download verified sp1-dub firmware artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: sp1-dub-firmware
+          path: dist
+
+      - name: Verify firmware SHA-256 checksums
         run: |
           set -euo pipefail
           ls -la dist
-          (cd dist && sha256sum -c zephyr.bin.sha256)
+          (cd dist && sha256sum -c sp1-drum.bin.sha256)
+          (cd dist && sha256sum -c sp1-dub.bin.sha256)
 
       - name: Publish GitHub Release with categorized notes
         env:
@@ -47,16 +54,20 @@ jobs:
 
           if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
             gh release upload "${TAG}" \
-              dist/zephyr.bin \
-              dist/zephyr.bin.sha256 \
+              dist/sp1-drum.bin \
+              dist/sp1-drum.bin.sha256 \
+              dist/sp1-dub.bin \
+              dist/sp1-dub.bin.sha256 \
               --repo "${GITHUB_REPOSITORY}" \
               --clobber
           else
             gh release create "${TAG}" \
-              dist/zephyr.bin \
-              dist/zephyr.bin.sha256 \
+              dist/sp1-drum.bin \
+              dist/sp1-drum.bin.sha256 \
+              dist/sp1-dub.bin \
+              dist/sp1-dub.bin.sha256 \
               --repo "${GITHUB_REPOSITORY}" \
-              --title "sp1-drum ${TAG}" \
+              --title "SP-1 Firmware ${TAG} (sp1-drum + sp1-dub)" \
               --generate-notes \
               --verify-tag \
               "${EXTRA_ARGS[@]}"
