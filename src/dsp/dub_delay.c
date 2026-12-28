@@ -125,9 +125,8 @@ static void refresh_filter_coeffs(sp1_dub_delay_t *d) {
     /* 1-pole darkening LPF alpha at 6 kHz: [0.16f .. 0.92f] */
     d->lp_coeff = 0.16f + (0.76f * (0.35f * c + 0.65f * c2));
 
-    for (uint32_t i = 0U; i < SP1_DUB_DELAY_LINES; ++i) {
-        update_svf_6k(&d->color_svf[i], cutoff_hz, q);
-    }
+    update_svf_6k(&d->color_svf[0], cutoff_hz, q);
+    update_svf_6k(&d->color_svf[1], cutoff_hz, q);
     d->svf_dirty = false;
 }
 
@@ -225,12 +224,14 @@ void sp1_dub_delay_reset(sp1_dub_delay_t *d) {
     for (uint32_t i = 0U; i < SP1_DUB_DELAY_LINES; ++i) {
         d->write_pos[i] = 0U;
         d->lp_state[i] = 0.0f;
-        sp1_svf_reset(&d->color_svf[i]);
+        d->hp_state[i] = 0.0f;
         d->energy[i] = 0.0f;
         d->xfade_rem[i] = 0U;
         d->line_frozen[i] = 0U;
         d->last_read_abs[i] = wrap_line_pos(-d->tap_smooth[i]);
     }
+    sp1_svf_reset(&d->color_svf[0]);
+    sp1_svf_reset(&d->color_svf[1]);
     d->decim_cnt = 0U;
     d->accum_in_l = 0.0f;
     d->accum_in_r = 0.0f;
@@ -446,7 +447,15 @@ void sp1_dub_delay_trigger_purge(sp1_dub_delay_t *d) {
     if (d == NULL) {
         return;
     }
-    d->purge_clearing = false;
+    /* Auto-release Hold mode so the delay immediately accepts fresh audio after Purge */
+    d->hold_mode = (uint8_t)SP1_DUB_HOLD_OFF;
+    for (uint32_t i = 0U; i < SP1_DUB_DELAY_LINES; ++i) {
+        d->line_frozen[i] = 0U;
+    }
+    /* Ignore re-triggers while already fading down or clearing to prevent a gain jump/click */
+    if (d->purge_clearing || d->purge_frames_rem > 0U) {
+        return;
+    }
     d->purge_clear_idx = 0U;
     d->purge_frames_rem = SP1_DUB_DELAY_PURGE_FRAMES;
 }
@@ -640,17 +649,23 @@ static SP1_DUB_DELAY_NOINLINE void process_matrix_tick_6k(sp1_dub_delay_t *d,
             raw = read_delay_line_6k_special(d, i, wow) * purge_gain;
         }
 
-        /* 1-pole darkening LPF inside each line's tape feedback path */
+        /* 1-pole darkening LPF + gentle ~85 Hz HPF/DC blocker inside each line's feedback path */
         float lp = d->lp_state[i] + (lp_coeff * (raw - d->lp_state[i]));
+        float hp_z = d->hp_state[i] + (0.085f * (lp - d->hp_state[i]));
 #if !defined(__ARM_FP) || (__ARM_FP == 0)
         if (fabsf(lp) < SP1_DSP_DENORMAL_FLOOR) {
             lp = 0.0f;
         }
+        if (fabsf(hp_z) < SP1_DSP_DENORMAL_FLOOR) {
+            hp_z = 0.0f;
+        }
 #endif
         d->lp_state[i] = lp;
+        d->hp_state[i] = hp_z;
+        const float shaped = lp - hp_z;
 
         /* Soft-clip tape saturation inside feedback path */
-        const float sat = sp1_soft_clip(lp * drive_gain) * inv_drive_comp;
+        const float sat = sp1_soft_clip(shaped * drive_gain) * inv_drive_comp;
         tap_out[i] = sat;
         fb_sig[i] = sat * eff_fb;
 
@@ -803,26 +818,26 @@ static SP1_DUB_DELAY_NOINLINE void process_block_fast_pcm(sp1_dub_delay_t *d,
         const bool need_throw = d->throw_active || (d->throw_env > 0.0f);
 
         for (uint32_t base = 0U; base < num_frames; base += 8U) {
-            const float avg_in_l = 0.5f * (in_send_l[base] + in_send_l[base + 4U]);
-            const float avg_in_r = 0.5f * (in_send_r[base] + in_send_r[base + 4U]);
-            const float avg_thr_l = need_throw ? (0.5f * (in_throw_l[base] + in_throw_l[base + 4U])) : 0.0f;
-            const float avg_thr_r = need_throw ? (0.5f * (in_throw_r[base] + in_throw_r[base + 4U])) : 0.0f;
-
-            prev_l = curr_l;
-            prev_r = curr_r;
-            process_matrix_tick_6k(d, wow_blk, peak_line,
-                                   avg_in_l, avg_in_r,
-                                   avg_thr_l, avg_thr_r,
-                                   &curr_l, &curr_r);
-
             const float step_l = (curr_l - prev_l) * SP1_DUB_DELAY_INV_DECIM;
             const float step_r = (curr_r - prev_r) * SP1_DUB_DELAY_INV_DECIM;
             float wet_l = prev_l;
             float wet_r = prev_r;
             const float wet_gain_base = d->wet_smooth * d->purge_gain;
 
+            /* Full 8-sample boxcar anti-aliasing pre-average (exact parity with float path) */
+            float sum_in_l = 0.0f;
+            float sum_in_r = 0.0f;
+            float sum_thr_l = 0.0f;
+            float sum_thr_r = 0.0f;
+
             for (uint32_t k = 0U; k < 8U; ++k) {
                 const uint32_t n = base + k;
+                sum_in_l += in_send_l[n];
+                sum_in_r += in_send_r[n];
+                if (need_throw) {
+                    sum_thr_l += in_throw_l[n];
+                    sum_thr_r += in_throw_r[n];
+                }
                 const float wet_gain = wet_gain_base * (1.0f - (duck_depth * in_duck_env[n]));
                 const float mix_l = sp1_soft_clip(in_dry_l[n] + (wet_l * wet_gain));
                 const float mix_r = sp1_soft_clip(in_dry_r[n] + (wet_r * wet_gain));
@@ -831,6 +846,15 @@ static SP1_DUB_DELAY_NOINLINE void process_block_fast_pcm(sp1_dub_delay_t *d,
                 wet_l += step_l;
                 wet_r += step_r;
             }
+
+            prev_l = curr_l;
+            prev_r = curr_r;
+            process_matrix_tick_6k(d, wow_blk, peak_line,
+                                   sum_in_l * SP1_DUB_DELAY_INV_DECIM,
+                                   sum_in_r * SP1_DUB_DELAY_INV_DECIM,
+                                   sum_thr_l * SP1_DUB_DELAY_INV_DECIM,
+                                   sum_thr_r * SP1_DUB_DELAY_INV_DECIM,
+                                   &curr_l, &curr_r);
         }
 
         d->prev_wet_l = prev_l;
@@ -962,9 +986,11 @@ void sp1_dub_delay_process_block(sp1_dub_delay_t *d,
             if (d->purge_frames_rem == 0U) {
                 for (uint32_t i = 0U; i < SP1_DUB_DELAY_LINES; ++i) {
                     d->lp_state[i] = 0.0f;
-                    sp1_svf_reset(&d->color_svf[i]);
+                    d->hp_state[i] = 0.0f;
                     d->energy[i] = 0.0f;
                 }
+                sp1_svf_reset(&d->color_svf[0]);
+                sp1_svf_reset(&d->color_svf[1]);
                 d->accum_in_l = 0.0f;
                 d->accum_in_r = 0.0f;
                 d->accum_throw_l = 0.0f;

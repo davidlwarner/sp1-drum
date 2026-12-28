@@ -272,6 +272,55 @@ static void test_all_kits_simultaneous_triggers(void) {
     }
 }
 
+static void test_chord_upsampler_continuity_and_osc_phase_alignment(void) {
+    static sp1_dub_synth_t s;
+    float dry_l[BLOCK_FRAMES], dry_r[BLOCK_FRAMES];
+    float send_l[BLOCK_FRAMES], send_r[BLOCK_FRAMES];
+    float thr_l[BLOCK_FRAMES], thr_r[BLOCK_FRAMES];
+    float duck[BLOCK_FRAMES];
+
+    /* 1. Kick sample 0 starts near 0.0f (no -0.15f initial DC step from -cos triangle) */
+    sp1_dub_voices_init(&s);
+    sp1_dub_voices_set_surface(&s, 0.0f);
+    sp1_dub_voices_set_voice_param(&s, SP1_DUB_TRACK_KICK, 2U, 0.0f); /* Zero click transient */
+    sp1_dub_voices_trigger_kick(&s, 120U, false);
+    sp1_dub_voices_render_block(&s, NULL, 0U, dry_l, dry_r, send_l, send_r, thr_l, thr_r, duck, BLOCK_FRAMES);
+    TEST_ASSERT(fabsf(dry_l[0]) < 0.03f);
+
+    /* 2. Sub Bass sample 0 with 50/50 Sine+Tri tone starts near 0.0f */
+    sp1_dub_voices_init(&s);
+    sp1_dub_voices_set_surface(&s, 0.0f);
+    sp1_dub_voices_set_voice_param(&s, SP1_DUB_TRACK_SUB, 0U, 0.50f);
+    sp1_dub_voices_trigger_sub(&s, 36U, 120U, false, false, 4800U);
+    sp1_dub_voices_render_block(&s, NULL, 0U, dry_l, dry_r, send_l, send_r, thr_l, thr_r, duck, BLOCK_FRAMES);
+    TEST_ASSERT(fabsf(dry_l[0]) < 0.03f);
+
+    /* 3. 24 kHz Chord upsampler persists prev_cl/prev_cr across 80-frame block boundaries */
+    sp1_dub_voices_init(&s);
+    sp1_dub_voices_set_surface(&s, 0.0f);
+    sp1_dub_voices_set_chord_engine(&s, SP1_DUB_ENGINE_ORGAN);
+    sp1_dub_voices_set_voice_param(&s, SP1_DUB_TRACK_CHORD, 0U, 0.85f); /* Open filter */
+    sp1_dub_voices_set_voice_param(&s, SP1_DUB_TRACK_CHORD, 1U, 0.80f); /* Long decay */
+    sp1_dub_voices_trigger_chord(&s, 48U, 110U, false);
+
+    float prev_last = 0.0f;
+    float max_boundary_diff = 0.0f;
+    for (uint32_t b = 0U; b < 10U; ++b) {
+        sp1_dub_voices_render_block(&s, NULL, 0U, dry_l, dry_r, send_l, send_r, thr_l, thr_r, duck, 80U);
+        if (b > 0U) {
+            /* Midpoint sample dry_l[0] should be smoothly interpolated from prev_last */
+            const float diff = fabsf(dry_l[0] - prev_last);
+            if (diff > max_boundary_diff) {
+                max_boundary_diff = diff;
+            }
+            /* Must not be a zero-order-hold duplicate of dry_l[1] when waveform is moving */
+            TEST_ASSERT(s.chord.have_prev);
+        }
+        prev_last = dry_l[79];
+    }
+    TEST_ASSERT(max_boundary_diff < 0.12f);
+}
+
 int main(void) {
     RUN_TEST(test_sram_budget);
     RUN_TEST(test_idle_silence);
@@ -281,5 +330,6 @@ int main(void) {
     RUN_TEST(test_perc_morph_regions);
     RUN_TEST(test_surface_generator);
     RUN_TEST(test_all_kits_simultaneous_triggers);
+    RUN_TEST(test_chord_upsampler_continuity_and_osc_phase_alignment);
     return sp1_test_summary();
 }

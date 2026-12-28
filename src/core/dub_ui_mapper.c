@@ -3,61 +3,12 @@
 #include <stddef.h>
 #include <string.h>
 
-/* Built-in Dub Kit DSP presets mirroring dub_voices.c + dub_delay defaults */
-static const float k_ui_kit_voice_params[SP1_DUB_NUM_KITS][SP1_DUB_NUM_TRACKS][SP1_DUB_NUM_VOICE_PARAMS] = {
-    /* Kit 0: Warm Berlin */
-    {
-        { 0.35f, 0.55f, 0.38f, 0.30f },
-        { 0.38f, 0.45f, 0.48f, 0.10f },
-        { 0.28f, 0.55f, 0.25f, 0.55f },
-        { 0.48f, 0.15f, 0.32f, 0.55f }
-    },
-    /* Kit 1: Underwater */
-    {
-        { 0.25f, 0.65f, 0.22f, 0.18f },
-        { 0.30f, 0.60f, 0.58f, 0.62f },
-        { 0.18f, 0.72f, 0.42f, 0.48f },
-        { 0.40f, 0.85f, 0.42f, 0.40f }
-    },
-    /* Kit 2: Tape Dubplate */
-    {
-        { 0.45f, 0.48f, 0.55f, 0.48f },
-        { 0.44f, 0.50f, 0.52f, 0.88f },
-        { 0.45f, 0.50f, 0.35f, 0.62f },
-        { 0.52f, 0.48f, 0.30f, 0.65f }
-    },
-    /* Kit 3: Industrial */
-    {
-        { 0.52f, 0.42f, 0.78f, 0.78f },
-        { 0.50f, 0.35f, 0.65f, 0.35f },
-        { 0.65f, 0.44f, 0.20f, 0.70f },
-        { 0.62f, 0.55f, 0.25f, 0.75f }
-    }
-};
-
+/* Default delay routing topology per Dub Kit (voice/voicing/engine/surface come from sp1_dub_voices_get_kit_preset) */
 static const uint8_t k_ui_kit_route[SP1_DUB_NUM_KITS] = {
     (uint8_t)SP1_DUB_ROUTE_CHAIN,
     (uint8_t)SP1_DUB_ROUTE_MATRIX,
     (uint8_t)SP1_DUB_ROUTE_PING_PONG,
     (uint8_t)SP1_DUB_ROUTE_STEREO_PARALLEL
-};
-
-static const uint8_t k_ui_kit_voicing[SP1_DUB_NUM_KITS] = {
-    (uint8_t)SP1_DUB_VOICING_MIN7,
-    (uint8_t)SP1_DUB_VOICING_MIN9,
-    (uint8_t)SP1_DUB_VOICING_SUS4,
-    (uint8_t)SP1_DUB_VOICING_QUARTAL
-};
-
-static const uint8_t k_ui_kit_engine[SP1_DUB_NUM_KITS] = {
-    (uint8_t)SP1_DUB_ENGINE_VA_SAW,
-    (uint8_t)SP1_DUB_ENGINE_ORGAN,
-    (uint8_t)SP1_DUB_ENGINE_WAVEFOLD,
-    (uint8_t)SP1_DUB_ENGINE_FM_GLASS
-};
-
-static const float k_ui_kit_surface[SP1_DUB_NUM_KITS] = {
-    0.22f, 0.30f, 0.55f, 0.18f
 };
 
 static inline float clamp01_ui(float x) {
@@ -162,14 +113,16 @@ static void apply_kit_to_ui(sp1_dub_ui_mapper_t *ui, sp1_dub_seq_t *seq, uint8_t
     ui->dsp.active_kit = kit_idx;
     ui->dsp.kit_change_seq++;
     ui->dsp.delay_route = k_ui_kit_route[kit_idx];
-    ui->dsp.chord_voicing = k_ui_kit_voicing[kit_idx];
-    ui->dsp.chord_engine = k_ui_kit_engine[kit_idx];
-    ui->dsp.surface_level = k_ui_kit_surface[kit_idx];
-    for (uint8_t t = 0U; t < SP1_DUB_NUM_TRACKS; ++t) {
-        for (uint8_t p = 0U; p < SP1_DUB_NUM_VOICE_PARAMS; ++p) {
-            ui->dsp.voice_params[t][p] = k_ui_kit_voice_params[kit_idx][t][p];
-        }
+    sp1_dub_voices_get_kit_preset(kit_idx,
+                                  ui->dsp.voice_params,
+                                  &ui->dsp.chord_voicing,
+                                  &ui->dsp.surface_level);
+    uint32_t eng = (uint32_t)(ui->dsp.voice_params[SP1_DUB_TRACK_CHORD][3] *
+                              (float)SP1_DUB_ENGINE_COUNT);
+    if (eng >= SP1_DUB_ENGINE_COUNT) {
+        eng = SP1_DUB_ENGINE_COUNT - 1U;
     }
+    ui->dsp.chord_engine = (uint8_t)eng;
     if (seq != NULL) {
         sp1_dub_seq_load_kit(seq, kit_idx);
     }
@@ -300,10 +253,6 @@ bool sp1_dub_ui_is_dub_moves_active(const sp1_dub_ui_mapper_t *ui) {
     return (ui != NULL) ? ui->fn_moves_active : false;
 }
 
-bool sp1_dub_ui_poweroff_requested(const sp1_dub_ui_mapper_t *ui) {
-    return (ui != NULL) ? ui->poweroff_requested : false;
-}
-
 void sp1_dub_ui_update(sp1_dub_ui_mapper_t *ui,
                        sp1_dub_seq_t *seq,
                        const sp1_controls_snapshot_t *snap) {
@@ -359,9 +308,10 @@ static void handle_dub_moves_overlay(sp1_dub_ui_mapper_t *ui,
         ui->btn_consumed_mask |= SP1_BTN_BIT(SP1_BTN_TRACK_3);
     }
 
-    /* Fn + T4: PURGE */
+    /* Fn + T4: PURGE (also releases Hold mode so delay immediately accepts audio after clear) */
     if ((pressed & SP1_BTN_BIT(SP1_BTN_TRACK_4)) != 0U) {
         ui->dsp.delay_purge_seq++;
+        ui->dsp.delay_hold_mode = (uint8_t)SP1_DUB_HOLD_OFF;
         ui->purge_anim_ms = SP1_DUB_UI_PURGE_ANIM_MS;
         ui->fn_action_used = true;
         ui->btn_consumed_mask |= SP1_BTN_BIT(SP1_BTN_TRACK_4);
@@ -488,7 +438,6 @@ void sp1_dub_ui_update_ex(sp1_dub_ui_mapper_t *ui,
         ui->fn_held_ms = 0U;
         ui->fn_action_used = false;
         ui->fn_moves_active = false;
-        ui->poweroff_requested = false;
     }
 
     if (fn_down) {
@@ -510,9 +459,6 @@ void sp1_dub_ui_update_ex(sp1_dub_ui_mapper_t *ui,
                     sp1_clock_set_tempo_bend(&seq->clock, 0);
                 }
                 latch_faders(ui, snap);
-            }
-            if (!ui->fn_action_used && ui->fn_held_ms >= SP1_DUB_UI_FN_POWEROFF_MS) {
-                ui->poweroff_requested = true;
             }
         }
     }
@@ -595,11 +541,16 @@ void sp1_dub_ui_update_ex(sp1_dub_ui_mapper_t *ui,
                         ui->dsp.voice_params[SP1_DUB_TRACK_CHORD][2] = norm;
                         set_meter_unbalanced(ui, norm, SP1_DUB_UI_PARAM_METER_FADER_MS);
                     } else if (f == 2U && seq != NULL) {
-                        sp1_dub_seq_set_sub_octave(seq, (norm >= 0.5f) ? 1U : 0U);
-                        uint32_t gr = (uint32_t)(norm * (float)SP1_DUB_GROOVE_COUNT);
-                        if (gr >= SP1_DUB_GROOVE_COUNT) { gr = SP1_DUB_GROOVE_COUNT - 1U; }
-                        sp1_dub_seq_set_chord_groove(seq, (sp1_dub_chord_groove_t)gr);
-                        set_meter_discrete(ui, (uint8_t)gr, SP1_DUB_GROOVE_COUNT, SP1_DUB_UI_PARAM_METER_FADER_MS);
+                        if (ht == SP1_DUB_TRACK_SUB) {
+                            const uint8_t oct = (norm >= 0.5f) ? 1U : 0U;
+                            sp1_dub_seq_set_sub_octave(seq, oct);
+                            set_meter_discrete(ui, oct, 2U, SP1_DUB_UI_PARAM_METER_FADER_MS);
+                        } else {
+                            uint32_t gr = (uint32_t)(norm * (float)SP1_DUB_GROOVE_COUNT);
+                            if (gr >= SP1_DUB_GROOVE_COUNT) { gr = SP1_DUB_GROOVE_COUNT - 1U; }
+                            sp1_dub_seq_set_chord_groove(seq, (sp1_dub_chord_groove_t)gr);
+                            set_meter_discrete(ui, (uint8_t)gr, SP1_DUB_GROOVE_COUNT, SP1_DUB_UI_PARAM_METER_FADER_MS);
+                        }
                     } else if (f == 3U && seq != NULL) {
                         sp1_dub_seq_set_sub_density(seq, norm);
                         sp1_dub_seq_set_sub_slide(seq, norm * 0.75f);
@@ -755,7 +706,11 @@ void sp1_dub_ui_update_ex(sp1_dub_ui_mapper_t *ui,
                 }
             } else if (ui->mode == SP1_DUB_UI_MODE_VOICE) {
                 if (seq != NULL) {
-                    uint8_t note = (t == SP1_DUB_TRACK_SUB) ? 36U : seq->chord_root_midi;
+                    uint8_t note = seq->chord_root_midi;
+                    if (t == SP1_DUB_TRACK_SUB) {
+                        const uint8_t pc = (uint8_t)(seq->chord_root_midi % 12U);
+                        note = (uint8_t)((seq->sub_octave == 0U ? 24U : 36U) + pc);
+                    }
                     sp1_dub_seq_trigger_manual(seq, t, note, 118U, true);
                 }
                 ui->track_flash[t] = 255U;

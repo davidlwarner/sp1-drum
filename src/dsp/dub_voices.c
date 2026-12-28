@@ -175,6 +175,14 @@ static void update_chord_pitches(sp1_dub_chord_t *c) {
     for (uint32_t i = 0U; i < SP1_DUB_CHORD_NOTES; ++i) {
         const float hz = midi_to_hz_dub(notes[i]) * k_chord_detune[i];
         c->phase_inc[i] = sp1_hz_to_phase_inc(hz);
+        float dt = hz * (2.0f * SP1_DSP_INV_FS_HZ); /* 24 kHz normalized step */
+        if (dt < 1.0e-5f) {
+            dt = 1.0e-5f;
+        } else if (dt > 0.45f) {
+            dt = 0.45f;
+        }
+        c->blep_dt[i] = dt;
+        c->blep_inv_dt[i] = 1.0f / dt;
         /* FM Glass modulator ratio: 2.0x on notes 0/2, 3.0x on notes 1/3 */
         const float ratio = ((i & 1U) == 0U) ? 2.0f : 3.0f;
         c->mod_inc[i] = sp1_hz_to_phase_inc(hz * ratio);
@@ -253,6 +261,25 @@ void sp1_dub_voices_init(sp1_dub_synth_t *synth) {
     sp1_dub_voices_load_kit(synth, 0U);
 }
 
+void sp1_dub_voices_get_kit_preset(uint8_t kit_idx,
+                                   float out_params[SP1_DUB_NUM_TRACKS][SP1_DUB_NUM_VOICE_PARAMS],
+                                   uint8_t *out_voicing,
+                                   float *out_surface) {
+    if (kit_idx >= SP1_DUB_NUM_KITS) {
+        kit_idx = 0U;
+    }
+    if (out_params != NULL) {
+        memcpy(out_params, k_dub_kit_params[kit_idx],
+               sizeof(k_dub_kit_params[kit_idx]));
+    }
+    if (out_voicing != NULL) {
+        *out_voicing = k_dub_kit_voicing[kit_idx];
+    }
+    if (out_surface != NULL) {
+        *out_surface = k_dub_kit_surface[kit_idx];
+    }
+}
+
 void sp1_dub_voices_load_kit(sp1_dub_synth_t *synth, uint8_t kit_idx) {
     if (synth == NULL) {
         return;
@@ -314,6 +341,11 @@ void sp1_dub_voices_trigger_chord(sp1_dub_synth_t *synth,
     c->root_midi = root_midi;
     update_chord_pitches(c);
 
+    if (!c->active) {
+        c->prev_cl = 0.0f;
+        c->prev_cr = 0.0f;
+        c->have_prev = false;
+    }
     /* Smooth attack from current amp_env to avoid clicks on retrigger while ringing */
     c->in_attack = true;
     c->filter_env = accent ? 1.0f : 0.78f;
@@ -322,7 +354,6 @@ void sp1_dub_voices_trigger_chord(sp1_dub_synth_t *synth,
         vel = 0.15f;
     }
     c->velocity_gain = vel * (accent ? 1.15f : 1.0f);
-    c->svf_decim = 0U;
     c->active = true;
 }
 
@@ -645,7 +676,8 @@ static SP1_DUB_NOINLINE void render_kick_segment(sp1_dub_kick_t *k,
         }
 
         phase += base_inc + (uint32_t)(pitch_span_inc_f * pitch_env);
-        const float body = (sp1_sine_lut(phase) * 0.85f) + (sp1_triangle_osc(phase) * 0.15f);
+        const float body = (sp1_sine_lut(phase) * 0.85f) +
+                           (sp1_triangle_osc(phase + 0x40000000U) * 0.15f);
         float click = 0.0f;
         if (click_env > SP1_DSP_ENV_FLOOR) {
             click = sp1_sine_lut(phase << 2U) * click_env * click_scale;
@@ -690,6 +722,19 @@ static SP1_DUB_NOINLINE void render_kick_segment(sp1_dub_kick_t *k,
     st->tone_z = tone_z;
 }
 
+/* Division-free PolyBLEP residual for band-limited 24 kHz VA Sawtooth */
+static inline float dub_poly_blep(float t, float dt, float inv_dt) {
+    if (t < dt) {
+        const float x = t * inv_dt;
+        return (x + x) - (x * x) - 1.0f;
+    }
+    if (t > (1.0f - dt)) {
+        const float x = (t - 1.0f) * inv_dt;
+        return (x * x) + (x + x) + 1.0f;
+    }
+    return 0.0f;
+}
+
 /* Generate 24 kHz (2x decimated) stereo chord oscillator sum (fits in 2 KB ICACHE) */
 static SP1_DUB_NOINLINE void render_chord_osc_chunk_24k(sp1_dub_chord_t *c,
                                                         float *osc_l,
@@ -707,13 +752,20 @@ static SP1_DUB_NOINLINE void render_chord_osc_chunk_24k(sp1_dub_chord_t *c,
 
     switch ((sp1_dub_chord_engine_t)c->engine) {
         case SP1_DUB_ENGINE_VA_SAW: {
-            const float saw_scale = SP1_DSP_INV_65536 * 2.0f * 0.72f;
+            const float dt0 = c->blep_dt[0], inv0 = c->blep_inv_dt[0];
+            const float dt1 = c->blep_dt[1], inv1 = c->blep_inv_dt[1];
+            const float dt2 = c->blep_dt[2], inv2 = c->blep_inv_dt[2];
+            const float dt3 = c->blep_dt[3], inv3 = c->blep_inv_dt[3];
             for (uint32_t n = 0U; n < count_24k; ++n) {
                 p0 += i0; p1 += i1; p2 += i2; p3 += i3;
-                const float o0 = ((float)(p0 >> 16U) * saw_scale) - 0.72f;
-                const float o1 = ((float)(p1 >> 16U) * saw_scale) - 0.72f;
-                const float o2 = ((float)(p2 >> 16U) * saw_scale) - 0.72f;
-                const float o3 = ((float)(p3 >> 16U) * saw_scale) - 0.72f;
+                const float t0 = (float)(p0 >> 16U) * SP1_DSP_INV_65536;
+                const float t1 = (float)(p1 >> 16U) * SP1_DSP_INV_65536;
+                const float t2 = (float)(p2 >> 16U) * SP1_DSP_INV_65536;
+                const float t3 = (float)(p3 >> 16U) * SP1_DSP_INV_65536;
+                const float o0 = ((2.0f * t0) - 1.0f - dub_poly_blep(t0, dt0, inv0)) * 0.72f;
+                const float o1 = ((2.0f * t1) - 1.0f - dub_poly_blep(t1, dt1, inv1)) * 0.72f;
+                const float o2 = ((2.0f * t2) - 1.0f - dub_poly_blep(t2, dt2, inv2)) * 0.72f;
+                const float o3 = ((2.0f * t3) - 1.0f - dub_poly_blep(t3, dt3, inv3)) * 0.72f;
                 const float even = o0 + o2;
                 const float odd  = o1 + o3;
                 osc_l[n] = (even * 0.34f) + (odd * 0.18f);
@@ -818,7 +870,10 @@ static SP1_DUB_NOINLINE void render_chord_segment(sp1_dub_chord_t *c,
     const float throw_mul = 1.0f - send_mul;
     const bool has_throw = (out_throw_l != NULL && out_throw_r != NULL);
     const uint8_t tone_mode = st->tone_mode;
-    const float tone_g = st->tone_g;
+    /* Scale 48 kHz 1-pole tone alpha to exact 24 kHz equivalent (once per segment) */
+    const float tone_g_24k = (tone_mode != 0U)
+        ? ((2.0f * st->tone_g) / (1.0f + st->tone_g))
+        : 0.0f;
     float tone_z_l = st->tone_z;
     float tone_z_r = *chord_tone_z_r;
 
@@ -827,24 +882,14 @@ static SP1_DUB_NOINLINE void render_chord_segment(sp1_dub_chord_t *c,
     bool in_attack = c->in_attack;
     bool active = true;
 
-    /* Compute shared stereo SVF coefficients at 24 kHz (cutoff_hz * 2.0f / 48 kHz) */
-    const float cutoff_hz = base_cut + (env_depth * filter_env);
-    dub_svf_set_params_local(&c->svf_l, cutoff_hz * 2.0f, q);
-    const float a1 = c->svf_l.a1;
-    const float a2 = c->svf_l.a2;
-    const float a3 = c->svf_l.a3;
-    c->svf_r.k = c->svf_l.k;
-    c->svf_r.a1 = a1;
-    c->svf_r.a2 = a2;
-    c->svf_r.a3 = a3;
-
     float l_ic1 = c->svf_l.ic1eq;
     float l_ic2 = c->svf_l.ic2eq;
     float r_ic1 = c->svf_r.ic1eq;
     float r_ic2 = c->svf_r.ic2eq;
-    float prev_cl = 0.0f;
-    float prev_cr = 0.0f;
-    bool have_prev = false;
+    /* Persist 24 kHz -> 48 kHz upsampler state across blocks to avoid 600 Hz step artifacts */
+    float prev_cl = c->prev_cl;
+    float prev_cr = c->prev_cr;
+    bool have_prev = c->have_prev;
 
     uint32_t pos = start;
     while (pos < end && active) {
@@ -853,6 +898,18 @@ static SP1_DUB_NOINLINE void render_chord_segment(sp1_dub_chord_t *c,
             rem = 96U;
         }
         const uint32_t count_24k = (rem + 1U) >> 1U;
+
+        /* Update shared stereo SVF coefficients per <=96-frame chunk (~600 Hz on HW,
+         * never frozen across large offline blocks). */
+        const float cutoff_hz = base_cut + (env_depth * filter_env);
+        dub_svf_set_params_local(&c->svf_l, cutoff_hz * 2.0f, q);
+        const float a1 = c->svf_l.a1;
+        const float a2 = c->svf_l.a2;
+        const float a3 = c->svf_l.a3;
+        c->svf_r.k = c->svf_l.k;
+        c->svf_r.a1 = a1;
+        c->svf_r.a2 = a2;
+        c->svf_r.a3 = a3;
 
         /* Step 1: 4-voice oscillator bank at 24 kHz */
         render_chord_osc_chunk_24k(c, osc_l, osc_r, count_24k);
@@ -882,6 +939,9 @@ static SP1_DUB_NOINLINE void render_chord_segment(sp1_dub_chord_t *c,
                 amp_env *= amp_decay_2x;
                 if (amp_env < SP1_DSP_ENV_FLOOR) {
                     amp_env = 0.0f;
+                    prev_cl = 0.0f;
+                    prev_cr = 0.0f;
+                    have_prev = false;
                     active = false;
                     break;
                 }
@@ -894,8 +954,8 @@ static SP1_DUB_NOINLINE void render_chord_segment(sp1_dub_chord_t *c,
             float cr = sp1_soft_clip((rv2 + (0.20f * rv1)) * env);
 
             if (tone_mode != 0U) {
-                tone_z_l += tone_g * (cl - tone_z_l);
-                tone_z_r += tone_g * (cr - tone_z_r);
+                tone_z_l += tone_g_24k * (cl - tone_z_l);
+                tone_z_r += tone_g_24k * (cr - tone_z_r);
                 cl = (tone_mode == 1U) ? tone_z_l : (cl - tone_z_l);
                 cr = (tone_mode == 1U) ? tone_z_r : (cr - tone_z_r);
             }
@@ -950,6 +1010,9 @@ static SP1_DUB_NOINLINE void render_chord_segment(sp1_dub_chord_t *c,
     c->svf_l.ic2eq = l_ic2;
     c->svf_r.ic1eq = r_ic1;
     c->svf_r.ic2eq = r_ic2;
+    c->prev_cl = prev_cl;
+    c->prev_cr = prev_cr;
+    c->have_prev = have_prev;
     c->amp_env = amp_env;
     c->filter_env = filter_env;
     c->in_attack = in_attack;
@@ -1013,7 +1076,7 @@ static SP1_DUB_NOINLINE void render_sub_segment(sp1_dub_sub_t *s,
         phase += phase_inc;
 
         const float raw = (sp1_sine_lut(phase) * sine_mix) +
-                          (sp1_triangle_osc(phase) * tri_mix);
+                          (sp1_triangle_osc(phase + 0x40000000U) * tri_mix);
         const float sat = sp1_soft_clip(raw * drive);
 
         hp_z += 0.00456f * (sat - hp_z);
@@ -1245,25 +1308,29 @@ static SP1_DUB_NOINLINE void render_surface_block(sp1_dub_surface_t *sf,
         }
         crack_lp += 0.72f * (imp - crack_lp);
         crack_hp += 0.38f * (crack_lp - crack_hp);
-        const float curr_s = hiss + ((crack_lp - crack_hp) * 0.35f);
+        const float crack = (crack_lp - crack_hp) * 0.35f;
+        /* Subtle stereo decorrelation: invert crackle polarity on R for wide headphone image */
+        const float curr_l = hiss + crack;
+        const float curr_r = (hiss * 0.92f) - (crack * 0.85f);
 
         uint32_t step_n = num_frames - n;
         if (step_n > 4U) {
             step_n = 4U;
         }
-        const float ds = (curr_s - prev_s) * 0.25f;
-        float s = prev_s;
+        const float dsl = (curr_l - prev_s) * 0.25f;
+        const float dsr = (curr_r - prev_s) * 0.25f;
+        float sl = prev_s;
+        float sr = prev_s;
         for (uint32_t k = 0U; k < step_n; ++k) {
-            s += ds;
-            const float dry = s * 0.65f;
-            const float snd = s * 0.35f;
+            sl += dsl;
+            sr += dsr;
             const uint32_t idx = n + k;
-            out_dry_l[idx] += dry;
-            out_dry_r[idx] += dry;
-            out_send_l[idx] += snd;
-            out_send_r[idx] += snd;
+            out_dry_l[idx] += sl * 0.65f;
+            out_dry_r[idx] += sr * 0.65f;
+            out_send_l[idx] += sl * 0.35f;
+            out_send_r[idx] += sr * 0.35f;
         }
-        prev_s = curr_s;
+        prev_s = curr_l;
         n += step_n;
     }
 

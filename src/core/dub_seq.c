@@ -204,6 +204,17 @@ void sp1_dub_seq_stop(sp1_dub_seq_t *seq) {
         return;
     }
     seq->pending_count = 0U;
+    for (uint8_t t = 0U; t < SP1_DUB_SEQ_NUM_TRACKS; ++t) {
+        if (seq->midi_active[t].active) {
+            sp1_midi_msg_t off_msg;
+            off_msg.timestamp_us = sp1_clock_frame_to_us(seq->midi_active[t].off_frame);
+            off_msg.status = seq->midi_active[t].status_off;
+            off_msg.data1 = seq->midi_active[t].note;
+            off_msg.data2 = 0U;
+            (void)sp1_hal_midi_send(&off_msg);
+            seq->midi_active[t].active = false;
+        }
+    }
     sp1_clock_stop(&seq->clock);
 }
 
@@ -414,24 +425,63 @@ void sp1_dub_seq_trigger_manual(sp1_dub_seq_t *seq,
     m->gate_frames = 6000U;
 }
 
-static void emit_midi_note_out(uint8_t track, uint8_t note, uint8_t velocity, uint64_t frame) {
+static void emit_midi_note_off_if_active(sp1_dub_seq_t *seq, uint8_t track, uint64_t frame) {
+    if (track >= SP1_DUB_SEQ_NUM_TRACKS || !seq->midi_active[track].active) {
+        return;
+    }
+    sp1_midi_msg_t off_msg;
+    off_msg.timestamp_us = sp1_clock_frame_to_us(frame);
+    off_msg.status = seq->midi_active[track].status_off;
+    off_msg.data1 = seq->midi_active[track].note;
+    off_msg.data2 = 0U;
+    (void)sp1_hal_midi_send(&off_msg);
+    seq->midi_active[track].active = false;
+}
+
+static void emit_midi_note_out(sp1_dub_seq_t *seq,
+                               uint8_t track,
+                               uint8_t note,
+                               uint8_t velocity,
+                               uint32_t gate_frames,
+                               uint64_t frame) {
+    if (track >= SP1_DUB_SEQ_NUM_TRACKS) {
+        return;
+    }
+    emit_midi_note_off_if_active(seq, track, frame);
+
     sp1_midi_msg_t msg;
     msg.timestamp_us = sp1_clock_frame_to_us(frame);
+    uint8_t ch;
+    uint8_t out_note;
+    uint32_t midi_gate = (gate_frames >= 96U) ? gate_frames : 2400U;
     if (track == 0U) {
-        msg.status = 0x90U; /* Ch 1: Kick */
-        msg.data1 = 36U;
+        ch = 0U; /* Ch 1: Kick */
+        out_note = 36U;
+        if (midi_gate > 2400U) {
+            midi_gate = 2400U;
+        }
     } else if (track == 1U) {
-        msg.status = 0x91U; /* Ch 2: Chord Stab root */
-        msg.data1 = note;
+        ch = 1U; /* Ch 2: Chord Stab root */
+        out_note = note;
     } else if (track == 2U) {
-        msg.status = 0x92U; /* Ch 3: Sub Bass */
-        msg.data1 = note;
+        ch = 2U; /* Ch 3: Sub Bass */
+        out_note = note;
     } else {
-        msg.status = 0x90U; /* Ch 1: Rim / Hat Perc */
-        msg.data1 = 37U;
+        ch = 0U; /* Ch 1: Rim / Hat Perc */
+        out_note = 37U;
+        if (midi_gate > 2400U) {
+            midi_gate = 2400U;
+        }
     }
+    msg.status = (uint8_t)(0x90U | ch);
+    msg.data1 = out_note;
     msg.data2 = velocity;
     (void)sp1_hal_midi_send(&msg);
+
+    seq->midi_active[track].off_frame = frame + (uint64_t)midi_gate;
+    seq->midi_active[track].status_off = (uint8_t)(0x80U | ch);
+    seq->midi_active[track].note = out_note;
+    seq->midi_active[track].active = true;
 }
 
 static void push_trigger(sp1_seq_trigger_event_t *out_triggers,
@@ -459,7 +509,6 @@ static void push_trigger(sp1_seq_trigger_event_t *out_triggers,
     ev->midi_note = midi_note;
     ev->accent = accent;
     ev->slide = slide;
-    emit_midi_note_out(track, midi_note, velocity, sample_frame);
 }
 
 static void enqueue_pending_trigger(sp1_dub_seq_t *seq,
@@ -498,6 +547,13 @@ uint32_t sp1_dub_seq_process_block(sp1_dub_seq_t *seq,
     uint32_t out_count = 0U;
     const uint64_t block_end_frame = block_start_frame + (uint64_t)num_frames;
 
+    /* 0. Emit any scheduled USB-MIDI Note Offs due in this block */
+    for (uint8_t t = 0U; t < SP1_DUB_SEQ_NUM_TRACKS; ++t) {
+        if (seq->midi_active[t].active && seq->midi_active[t].off_frame < block_end_frame) {
+            emit_midi_note_off_if_active(seq, t, seq->midi_active[t].off_frame);
+        }
+    }
+
     /* 1. Drain any pending manual pad / incoming MIDI audition triggers */
     for (uint8_t i = 0U; i < seq->manual_count; ++i) {
         const sp1_dub_manual_trig_t *m = &seq->manual_q[i];
@@ -509,7 +565,7 @@ uint32_t sp1_dub_seq_process_block(sp1_dub_seq_t *seq,
     }
     seq->manual_count = 0U;
 
-    /* 2. Drain any microtimed (swung / Dilla-nudged) triggers due in this block */
+    /* 2. Drain any microtimed (swung / Dilla-nudged / lookahead) triggers due in this block */
     uint8_t write_idx = 0U;
     for (uint8_t i = 0U; i < seq->pending_count; ++i) {
         const sp1_seq_trigger_event_t *p = &seq->pending_q[i];
@@ -531,10 +587,12 @@ uint32_t sp1_dub_seq_process_block(sp1_dub_seq_t *seq,
     }
     seq->pending_count = write_idx;
 
-    /* 3. Advance 24 PPQN clock across this audio block */
+    /* 3. Advance 24 PPQN clock with constant 35 ms lookahead so negative Dilla nudge
+     *    [-35..0 ms] genuinely pulls notes ahead of the straight grid. */
+    const uint64_t lookahead_start = block_start_frame + (uint64_t)SP1_DUB_SEQ_LOOKAHEAD_FRAMES;
     sp1_clock_event_t clk_events[SP1_CLOCK_MAX_BLOCK_EVENTS];
     const uint32_t num_clk = sp1_clock_process_block(
-        &seq->clock, block_start_frame, num_frames, clk_events, SP1_CLOCK_MAX_BLOCK_EVENTS);
+        &seq->clock, lookahead_start, num_frames, clk_events, SP1_CLOCK_MAX_BLOCK_EVENTS);
 
     const uint32_t step_frames = sp1_clock_get_step_frames(&seq->clock);
 
@@ -611,21 +669,26 @@ uint32_t sp1_dub_seq_process_block(sp1_dub_seq_t *seq,
                         vel = accent ? 120U : 100U;
                     }
 
-                    /* Per-track probability gate */
+                    /* Per-track probability gate (exact 0% silence, 100% deterministic) */
                     if (fire && tr->probability < 0.995f) {
-                        const uint32_t r = dub_rng_next(&seq->rng) & 0xFFU;
-                        const uint32_t p_thresh = (uint32_t)(tr->probability * 255.0f);
-                        if (r > p_thresh) {
+                        if (tr->probability <= 0.001f) {
                             fire = false;
+                        } else {
+                            const uint32_t r = dub_rng_next(&seq->rng) & 0xFFU;
+                            const uint32_t p_thresh = (uint32_t)(tr->probability * 256.0f);
+                            if (r >= p_thresh) {
+                                fire = false;
+                            }
                         }
                     }
                 }
 
                 if (fire) {
-                    /* Compute exact target sample frame with swing (odd steps) + Dilla nudge */
+                    /* Compute exact target sample frame with true MPC 2:1 triplet swing
+                     * (50% = straight, 66.7% = 2:1 triplet on odd 16ths) + Dilla nudge */
                     int64_t delta_frames = (int64_t)tr->nudge_frames;
                     if ((step & 1U) != 0U && seq->swing > 0.501f) {
-                        delta_frames += (int64_t)((seq->swing - 0.50f) * (float)step_frames);
+                        delta_frames += (int64_t)((seq->swing - 0.50f) * (2.0f * (float)step_frames));
                     }
                     int64_t target_i64 = (int64_t)tick_frame + delta_frames;
                     if (target_i64 < (int64_t)block_start_frame) {
@@ -651,6 +714,28 @@ uint32_t sp1_dub_seq_process_block(sp1_dub_seq_t *seq,
             if (tr->tick_accum >= tr->ticks_per_step) {
                 tr->tick_accum = 0U;
             }
+        }
+    }
+
+    /* 4. Insertion-sort out_triggers by block_offset (required by segment renderer)
+     *    and emit outgoing USB-MIDI Note On in monotonic timestamp order. */
+    if (out_triggers != NULL) {
+        for (uint32_t i = 1U; i < out_count; ++i) {
+            const sp1_seq_trigger_event_t key = out_triggers[i];
+            uint32_t j = i;
+            while (j > 0U && out_triggers[j - 1U].block_offset > key.block_offset) {
+                out_triggers[j] = out_triggers[j - 1U];
+                j--;
+            }
+            out_triggers[j] = key;
+        }
+        for (uint32_t i = 0U; i < out_count; ++i) {
+            emit_midi_note_out(seq,
+                               out_triggers[i].track,
+                               out_triggers[i].midi_note,
+                               out_triggers[i].velocity,
+                               out_triggers[i].gate_frames,
+                               out_triggers[i].sample_frame);
         }
     }
 

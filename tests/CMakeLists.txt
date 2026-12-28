@@ -64,12 +64,12 @@ target_link_libraries(sp1_dsp PUBLIC sp1_core PRIVATE sp1_strict_warnings)
 add_executable(sp1_sim
     "${SP1_REPO_ROOT}/sim/sp1_sim.c"
 )
-target_link_libraries(sp1_sim PRIVATE sp1_dsp sp1_core sp1_strict_warnings m)
+target_link_libraries(sp1_sim PRIVATE sp1_core sp1_dsp sp1_strict_warnings m)
 
 add_executable(sp1_dub_sim
     "${SP1_REPO_ROOT}/sim/sp1_dub_sim.c"
 )
-target_link_libraries(sp1_dub_sim PRIVATE sp1_dsp sp1_core sp1_strict_warnings m)
+target_link_libraries(sp1_dub_sim PRIVATE sp1_core sp1_dsp sp1_strict_warnings m)
 
 function(sp1_add_host_test target_name)
     add_executable(${target_name} ${ARGN})
@@ -77,7 +77,7 @@ function(sp1_add_host_test target_name)
         "${CMAKE_CURRENT_SOURCE_DIR}"
         "${SP1_REPO_ROOT}/src"
     )
-    target_link_libraries(${target_name} PRIVATE sp1_dsp sp1_core sp1_strict_warnings m)
+    target_link_libraries(${target_name} PRIVATE sp1_core sp1_dsp sp1_strict_warnings m)
     add_test(NAME ${target_name} COMMAND ${target_name})
 endfunction()
 

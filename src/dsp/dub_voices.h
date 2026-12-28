@@ -90,12 +90,14 @@ typedef struct {
     uint8_t pad[3];
 } sp1_dub_kick_t;
 
-/* Track 2 — 4-Note Dub Chord Stab with shared stereo Cytomic TPT SVF. Static RAM: ~184 B. */
+/* Track 2 — 4-Note Dub Chord Stab with shared stereo Cytomic TPT SVF. Static RAM: ~224 B. */
 typedef struct {
     uint32_t phase[SP1_DUB_CHORD_NOTES];
     uint32_t phase_inc[SP1_DUB_CHORD_NOTES];
     uint32_t mod_phase[SP1_DUB_CHORD_NOTES];
     uint32_t mod_inc[SP1_DUB_CHORD_NOTES];
+    float blep_dt[SP1_DUB_CHORD_NOTES];     /* 24 kHz normalized phase step for PolyBLEP */
+    float blep_inv_dt[SP1_DUB_CHORD_NOTES]; /* 1.0f / blep_dt (precomputed at control rate) */
     sp1_svf_t svf_l;
     sp1_svf_t svf_r;
     float amp_env;
@@ -103,6 +105,8 @@ typedef struct {
     float amp_decay_coeff;
     float filter_decay_coeff;
     float velocity_gain;
+    float prev_cl;          /* Persistent 24 kHz -> 48 kHz upsampler state L */
+    float prev_cr;          /* Persistent 24 kHz -> 48 kHz upsampler state R */
     float cutoff_param;     /* p0: Filter Cutoff */
     float decay_param;      /* p1: Stab Decay / Gate */
     float res_env_param;    /* p2: Resonance + Env Mod */
@@ -111,7 +115,7 @@ typedef struct {
     uint8_t voicing;        /* sp1_dub_voicing_t [0..5] */
     uint8_t inversion;      /* [0..3] rotates lowest notes up +12 */
     uint8_t root_midi;      /* Current chord root MIDI note (default 48 = C3) */
-    uint8_t svf_decim;      /* Update SVF coeffs every 16 samples */
+    bool have_prev;         /* True once prev_cl/prev_cr holds valid prior 24 kHz sample */
     bool in_attack;         /* Smooth anti-click attack from current amp_env */
     bool active;
     uint8_t pad;
@@ -158,7 +162,7 @@ typedef struct {
     uint8_t pad[3];
 } sp1_dub_perc_t;
 
-/* Surface Generator — Vinyl Crackle + Tape Hiss. Static RAM: ~28 B. */
+/* Surface Generator — Vinyl Crackle + Tape Hiss. Static RAM: 24 B. */
 typedef struct {
     uint32_t rng;
     float level;            /* [0.0f..1.0f] global Surface amount */
@@ -166,11 +170,10 @@ typedef struct {
     float crackle_lp_z;
     float hiss_lp_z;
     float hiss_hp_z;
-    float crackle_env;
 } sp1_dub_surface_t;
 
 /* Complete 4-Voice Dub Synth + 4 Channel Strips + Surface Generator.
- * Static RAM: ~656 B total (zero dynamic allocation). */
+ * Static RAM: ~688 B total (zero dynamic allocation). */
 typedef struct {
     sp1_dub_kick_t kick;
     sp1_dub_chord_t chord;
@@ -186,6 +189,10 @@ typedef struct {
 
 void sp1_dub_voices_init(sp1_dub_synth_t *synth);
 void sp1_dub_voices_load_kit(sp1_dub_synth_t *synth, uint8_t kit_idx);
+void sp1_dub_voices_get_kit_preset(uint8_t kit_idx,
+                                   float out_params[SP1_DUB_NUM_TRACKS][SP1_DUB_NUM_VOICE_PARAMS],
+                                   uint8_t *out_voicing,
+                                   float *out_surface);
 void sp1_dub_voices_set_bpm(sp1_dub_synth_t *synth, float bpm);
 
 /* Voice triggers */

@@ -31,6 +31,9 @@ extern "C" {
 #define SP1_DUB_SEQ_SWING_MIN           0.50f
 #define SP1_DUB_SEQ_SWING_MAX           0.66f
 #define SP1_DUB_SEQ_NUDGE_MAX_MS        35.0f
+/* Constant 35 ms (1680 frames @ 48 kHz) lookahead so negative Dilla nudge [-35..0 ms]
+ * genuinely pulls hits ahead of the grid across all 4 tracks. */
+#define SP1_DUB_SEQ_LOOKAHEAD_FRAMES    1680U
 
 typedef enum {
     SP1_DUB_GROOVE_HAND   = 0,  /* Manual pad / USB-MIDI only */
@@ -76,7 +79,16 @@ typedef struct {
     uint32_t gate_frames;
 } sp1_dub_manual_trig_t;
 
-/* Complete Dub Sequencer State. Static RAM: ~820 bytes (zero dynamic allocation). */
+/* Active outgoing USB-MIDI note for scheduled Note Off emission. Static RAM: 16 bytes. */
+typedef struct {
+    uint64_t off_frame;
+    uint8_t status_off;
+    uint8_t note;
+    bool active;
+    uint8_t pad[5];
+} sp1_dub_midi_active_t;
+
+/* Complete Dub Sequencer State. Static RAM: ~884 bytes (zero dynamic allocation). */
 typedef struct {
     sp1_clock_sync_t clock;
     sp1_dub_seq_track_t tracks[SP1_DUB_SEQ_NUM_TRACKS];
@@ -87,6 +99,8 @@ typedef struct {
 
     sp1_seq_trigger_event_t pending_q[SP1_DUB_SEQ_MAX_BLOCK_TRIGGERS];
     uint8_t pending_count;
+
+    sp1_dub_midi_active_t midi_active[SP1_DUB_SEQ_NUM_TRACKS];
 
     uint8_t active_kit;         /* [0..3] */
     uint8_t chord_groove;       /* sp1_dub_chord_groove_t [0..4] */

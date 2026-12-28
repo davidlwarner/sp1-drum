@@ -172,8 +172,94 @@ static void test_nudge_and_sub_euclid(void) {
             }
         }
     }
-    TEST_ASSERT(first_kick_frame >= 900ULL && first_kick_frame <= 1020ULL);
+    /* With SP1_DUB_SEQ_LOOKAHEAD_FRAMES (1680) + 20 ms (+960), first kick lands ~2640 */
+    TEST_ASSERT(first_kick_frame >= (SP1_DUB_SEQ_LOOKAHEAD_FRAMES + 900ULL) &&
+                first_kick_frame <= (SP1_DUB_SEQ_LOOKAHEAD_FRAMES + 1020ULL));
     TEST_ASSERT_EQ_U32(0U, sub_hits);
+    sp1_hal_shutdown();
+}
+
+static void test_negative_nudge_sorted_swing_prob_and_midi_note_off(void) {
+    init_host_hal();
+    sp1_dub_seq_t seq;
+    sp1_dub_seq_init(&seq);
+    sp1_dub_seq_set_bpm_x100(&seq, 12000U); /* 16th = 6000 frames */
+    sp1_dub_seq_set_track_nudge_ms(&seq, 0U, -20.0f); /* Kick -960 frames ahead */
+    sp1_dub_seq_set_track_nudge_ms(&seq, 3U, 0.0f);   /* Perc straight */
+    sp1_dub_seq_set_track_pulses(&seq, 3U, 16U);      /* Perc on every 16th */
+    sp1_dub_seq_set_swing(&seq, 0.66f);               /* True 2:1 triplet swing (~66%) */
+    sp1_dub_seq_start(&seq);
+
+    sp1_seq_trigger_event_t trigs[SP1_DUB_SEQ_MAX_BLOCK_TRIGGERS];
+    uint64_t kick0 = UINT64_MAX;
+    uint64_t perc0 = UINT64_MAX;
+    uint64_t perc1 = UINT64_MAX;
+    bool saw_midi_active = false;
+    bool saw_midi_note_off = false;
+
+    for (uint32_t b = 0U; b < 300U; ++b) {
+        const uint32_t n = sp1_dub_seq_process_block(
+            &seq, (uint64_t)b * BLOCK_FRAMES, BLOCK_FRAMES, trigs, SP1_DUB_SEQ_MAX_BLOCK_TRIGGERS);
+        /* Strictly sorted by block_offset */
+        for (uint32_t i = 1U; i < n; ++i) {
+            TEST_ASSERT(trigs[i].block_offset >= trigs[i - 1U].block_offset);
+        }
+        for (uint32_t i = 0U; i < n; ++i) {
+            if (trigs[i].track == 0U && kick0 == UINT64_MAX) {
+                kick0 = trigs[i].sample_frame;
+            }
+            if (trigs[i].track == 3U) {
+                if (perc0 == UINT64_MAX) {
+                    perc0 = trigs[i].sample_frame;
+                } else if (perc1 == UINT64_MAX) {
+                    perc1 = trigs[i].sample_frame;
+                }
+            }
+        }
+        if (seq.midi_active[0].active) {
+            saw_midi_active = true;
+        } else if (saw_midi_active) {
+            saw_midi_note_off = true;
+        }
+    }
+
+    /* Negative nudge pulls Kick ~960 frames ahead of straight Perc step 0 */
+    TEST_ASSERT(kick0 < perc0);
+    const uint64_t lead = perc0 - kick0;
+    TEST_ASSERT(lead >= 900ULL && lead <= 1020ULL);
+
+    /* True 66% triplet swing: odd 16th at 6000 + 0.16 * 12000 = 7920 frames (~66% of 12000) */
+    const uint64_t swing_dt = perc1 - perc0;
+    TEST_ASSERT(swing_dt >= 7800ULL && swing_dt <= 8040ULL);
+
+    /* MIDI Note On was followed by scheduled Note Off */
+    TEST_ASSERT(saw_midi_active);
+    TEST_ASSERT(saw_midi_note_off);
+
+    /* Stop flushes any active MIDI notes */
+    sp1_dub_seq_trigger_manual(&seq, 1U, 48U, 110U, false);
+    (void)sp1_dub_seq_process_block(&seq, 300ULL * BLOCK_FRAMES, BLOCK_FRAMES, trigs, SP1_DUB_SEQ_MAX_BLOCK_TRIGGERS);
+    TEST_ASSERT(seq.midi_active[1].active);
+    sp1_dub_seq_stop(&seq);
+    TEST_ASSERT(!seq.midi_active[1].active);
+
+    /* 0% probability must never fire across hundreds of steps */
+    sp1_dub_seq_init(&seq);
+    sp1_dub_seq_set_bpm_x100(&seq, 18000U);
+    sp1_dub_seq_set_track_pulses(&seq, 0U, 16U);
+    sp1_dub_seq_set_track_prob(&seq, 0U, 0.0f);
+    sp1_dub_seq_start(&seq);
+    uint32_t zero_prob_kicks = 0U;
+    for (uint32_t b = 0U; b < 2000U; ++b) {
+        const uint32_t n = sp1_dub_seq_process_block(
+            &seq, (uint64_t)b * BLOCK_FRAMES, BLOCK_FRAMES, trigs, SP1_DUB_SEQ_MAX_BLOCK_TRIGGERS);
+        for (uint32_t i = 0U; i < n; ++i) {
+            if (trigs[i].track == 0U) {
+                zero_prob_kicks++;
+            }
+        }
+    }
+    TEST_ASSERT_EQ_U32(0U, zero_prob_kicks);
     sp1_hal_shutdown();
 }
 
@@ -183,5 +269,6 @@ int main(void) {
     RUN_TEST(test_sub_mutate_regen_and_root_lock);
     RUN_TEST(test_manual_trigger_and_mute);
     RUN_TEST(test_nudge_and_sub_euclid);
+    RUN_TEST(test_negative_nudge_sorted_swing_prob_and_midi_note_off);
     return sp1_test_summary();
 }

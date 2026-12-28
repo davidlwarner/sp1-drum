@@ -11,7 +11,7 @@
  *  - Vol- / Vol+ are 100% standalone Master Volume (+/-8, 800 ms Side LED HUD).
  *  - Fn short-press (< 200 ms) cycles Modes 1 -> 2 -> 3 -> 4 -> 5 -> 1.
  *  - Fn hold while playing (>= 200 ms or chorded) activates Live Dub Moves Overlay.
- *  - Fn hold while stopped (>= 3000 ms) sets poweroff_requested for graceful SYSTEM_OFF.
+ *  - Fn hold while stopped (>= 3000 ms) is handled by AppStateMachine for SYSTEM_OFF.
  *  - Anti-clobber fader latch requires delta >= 64 (~1.6% of 4080 SAADC range).
  *  - Mode 1 (DUB Home) Track LEDs display live echo energy across lines A-D.
  *  - Zero Zephyr headers, zero dynamic allocation, C11 / C++17 compatible.
@@ -131,7 +131,6 @@ typedef struct {
     bool fn_moves_active;
     bool fn_action_used;
     bool fn_t2_long_triggered;
-    bool poweroff_requested;
 
     /* Rocker repeat & delay time drag settle timers */
     uint32_t rocker_hold_ms;
@@ -199,7 +198,6 @@ void sp1_dub_ui_render_leds(const sp1_dub_ui_mapper_t *ui,
 const sp1_dub_ui_dsp_params_t *sp1_dub_ui_get_dsp_params(const sp1_dub_ui_mapper_t *ui);
 uint8_t sp1_dub_ui_get_master_volume(const sp1_dub_ui_mapper_t *ui);
 bool sp1_dub_ui_is_dub_moves_active(const sp1_dub_ui_mapper_t *ui);
-bool sp1_dub_ui_poweroff_requested(const sp1_dub_ui_mapper_t *ui);
 
 #ifdef __cplusplus
 }

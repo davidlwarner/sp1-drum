@@ -379,6 +379,74 @@ static void test_sidechain_ducking(void) {
     TEST_ASSERT(sum_duck < (sum_noduck * 0.55f));
 }
 
+static void test_fast_pcm_parity_and_purge_retrigger_hold_release(void) {
+    static sp1_dub_delay_t d_float;
+    static sp1_dub_delay_t d_pcm;
+    sp1_dub_delay_init(&d_float);
+    sp1_dub_delay_init(&d_pcm);
+    sp1_dub_delay_set_params(&d_float, 0.72f, 0.65f, 0.35f, 0.60f);
+    sp1_dub_delay_set_params(&d_pcm, 0.72f, 0.65f, 0.35f, 0.60f);
+    sp1_dub_delay_set_time(&d_float, 0.25f, false);
+    sp1_dub_delay_set_time(&d_pcm, 0.25f, false);
+
+    float dry_l[BLOCK_FRAMES], dry_r[BLOCK_FRAMES];
+    float send_l[BLOCK_FRAMES], send_r[BLOCK_FRAMES];
+    float out_l[BLOCK_FRAMES], out_r[BLOCK_FRAMES];
+    int16_t pcm_ref[BLOCK_FRAMES * 2U];
+    int16_t pcm_fast[BLOCK_FRAMES * 2U];
+
+    /* Include a 1-sample impulse on index 1 (would be dropped by naive 8x subsampling) */
+    for (uint32_t b = 0U; b < 60U; ++b) {
+        memset(dry_l, 0, sizeof(dry_l));
+        memset(dry_r, 0, sizeof(dry_r));
+        memset(send_l, 0, sizeof(send_l));
+        memset(send_r, 0, sizeof(send_r));
+        if (b == 0U) {
+            send_l[1] = 0.90f;
+            send_r[3] = 0.90f;
+        }
+        sp1_dub_delay_process_block(&d_float, STEP_16TH_120BPM,
+                                    dry_l, dry_r, send_l, send_r,
+                                    NULL, NULL, NULL,
+                                    out_l, out_r, pcm_ref, BLOCK_FRAMES);
+        sp1_dub_delay_process_block(&d_pcm, STEP_16TH_120BPM,
+                                    dry_l, dry_r, send_l, send_r,
+                                    NULL, NULL, NULL,
+                                    NULL, NULL, pcm_fast, BLOCK_FRAMES);
+        for (uint32_t i = 0U; i < BLOCK_FRAMES * 2U; ++i) {
+            int32_t diff = (int32_t)pcm_ref[i] - (int32_t)pcm_fast[i];
+            if (diff < 0) { diff = -diff; }
+            TEST_ASSERT(diff <= 2);
+        }
+    }
+
+    /* Hold active + Purge -> auto-releases Hold, and re-triggering Purge during purge_clearing produces no gain spike */
+    sp1_dub_delay_set_hold(&d_float, SP1_DUB_HOLD_ALL);
+    TEST_ASSERT_EQ_INT(SP1_DUB_HOLD_ALL, d_float.hold_mode);
+    sp1_dub_delay_trigger_purge(&d_float);
+    TEST_ASSERT_EQ_INT(SP1_DUB_HOLD_OFF, d_float.hold_mode);
+    for (uint32_t k = 0U; k < SP1_DUB_DELAY_LINES; ++k) {
+        TEST_ASSERT_EQ_U32(0U, d_float.line_frozen[k]);
+    }
+
+    /* Advance into the purge_clearing window (stops right after the 40 ms fade-out) */
+    memset(dry_l, 0, sizeof(dry_l));
+    memset(dry_r, 0, sizeof(dry_r));
+    memset(send_l, 0, sizeof(send_l));
+    memset(send_r, 0, sizeof(send_r));
+    for (uint32_t b = 0U; b < 30U && !d_float.purge_clearing; ++b) {
+        sp1_dub_delay_process_block(&d_float, STEP_16TH_120BPM,
+                                    dry_l, dry_r, send_l, send_r,
+                                    NULL, NULL, NULL,
+                                    out_l, out_r, NULL, BLOCK_FRAMES);
+    }
+    TEST_ASSERT(d_float.purge_clearing);
+    /* Re-trigger Purge mid-clear: must be ignored so purge_gain stays 0.0f */
+    sp1_dub_delay_trigger_purge(&d_float);
+    TEST_ASSERT(d_float.purge_clearing);
+    TEST_ASSERT_FLOAT_NEAR(0.0f, d_float.purge_gain, 1.0e-6f);
+}
+
 int main(void) {
     RUN_TEST(test_sram_geometry);
     RUN_TEST(test_silence_in_silence_out);
@@ -390,5 +458,6 @@ int main(void) {
     RUN_TEST(test_reverse_live_and_frozen);
     RUN_TEST(test_purge_clears_to_silence);
     RUN_TEST(test_sidechain_ducking);
+    RUN_TEST(test_fast_pcm_parity_and_purge_retrigger_hold_release);
     return sp1_test_summary();
 }

@@ -102,7 +102,8 @@ typedef struct {
     float tap_target[SP1_DUB_DELAY_LINES];      /* Target tap offset in 6 kHz samples */
     float tap_smooth[SP1_DUB_DELAY_LINES];      /* Slewed read-head offset for Doppler glide */
     float lp_state[SP1_DUB_DELAY_LINES];        /* 1-pole echo darkening LPF state */
-    sp1_svf_t color_svf[SP1_DUB_DELAY_LINES];   /* 6 kHz resonant coloration SVF */
+    float hp_state[SP1_DUB_DELAY_LINES];        /* 1-pole ~85 Hz tape DC blocker / HPF state */
+    sp1_svf_t color_svf[2];                     /* Stereo 6 kHz resonant wet-bus SVF (L/R) */
     float energy[SP1_DUB_DELAY_LINES];          /* Echo energy follower [0.0f..1.0f] */
 
     /* Hold / Reverse / Transition read-head state per line */

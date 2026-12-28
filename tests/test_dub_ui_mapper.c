@@ -40,17 +40,20 @@ static void test_fn_mode_cycling_and_poweroff(void) {
         TEST_ASSERT_EQ_INT((int)(m % SP1_DUB_UI_MODE_COUNT), sp1_dub_ui_get_mode(&ui));
     }
 
-    /* Fn hold >= 3000 ms while STOPPED requests SYSTEM_OFF */
-    TEST_ASSERT(!sp1_dub_ui_poweroff_requested(&ui));
+    /* Fn hold >= 200 ms while STOPPED must NOT activate Dub Moves or cycle modes on release */
     snap.buttons_down = SP1_BTN_BIT(SP1_BTN_FN);
     snap.buttons_pressed = SP1_BTN_BIT(SP1_BTN_FN);
     snap.buttons_released = 0U;
     sp1_dub_ui_update_ex(&ui, &seq, &snap, 20U);
     snap.buttons_pressed = 0U;
-    for (uint32_t i = 0U; i < 155U; ++i) {
+    for (uint32_t i = 0U; i < 20U; ++i) {
         sp1_dub_ui_update_ex(&ui, &seq, &snap, 20U);
     }
-    TEST_ASSERT(sp1_dub_ui_poweroff_requested(&ui));
+    TEST_ASSERT(!sp1_dub_ui_is_dub_moves_active(&ui));
+    snap.buttons_down = 0U;
+    snap.buttons_released = SP1_BTN_BIT(SP1_BTN_FN);
+    sp1_dub_ui_update_ex(&ui, &seq, &snap, 20U);
+    TEST_ASSERT_EQ_INT(SP1_DUB_UI_MODE_DUB, sp1_dub_ui_get_mode(&ui));
 }
 
 static void test_standalone_volume_and_play(void) {
@@ -131,7 +134,6 @@ static void test_fn_dub_moves_overlay_while_playing(void) {
         sp1_dub_ui_update_ex(&ui, &seq, &snap, 20U);
     }
     TEST_ASSERT(sp1_dub_ui_is_dub_moves_active(&ui));
-    TEST_ASSERT(!sp1_dub_ui_poweroff_requested(&ui));
 
     /* Fn + T1: Momentary THROW */
     snap.buttons_down = SP1_BTN_BIT(SP1_BTN_FN) | SP1_BTN_BIT(SP1_BTN_TRACK_1);
@@ -163,12 +165,13 @@ static void test_fn_dub_moves_overlay_while_playing(void) {
     sp1_dub_ui_update_ex(&ui, &seq, &snap, 20U);
     TEST_ASSERT(sp1_dub_ui_get_dsp_params(&ui)->delay_reverse);
 
-    /* Fn + T4: PURGE */
+    /* Fn + T4: PURGE increments sequence and auto-releases Hold mode */
     const uint8_t prev_purge = sp1_dub_ui_get_dsp_params(&ui)->delay_purge_seq;
     snap.buttons_down = SP1_BTN_BIT(SP1_BTN_FN) | SP1_BTN_BIT(SP1_BTN_TRACK_4);
     snap.buttons_pressed = SP1_BTN_BIT(SP1_BTN_TRACK_4);
     sp1_dub_ui_update_ex(&ui, &seq, &snap, 20U);
     TEST_ASSERT_EQ_U32((uint32_t)(prev_purge + 1U), sp1_dub_ui_get_dsp_params(&ui)->delay_purge_seq);
+    TEST_ASSERT_EQ_INT(SP1_DUB_HOLD_OFF, sp1_dub_ui_get_dsp_params(&ui)->delay_hold_mode);
 
     /* Fn + FWD: +6% tempo bend */
     snap.buttons_down = SP1_BTN_BIT(SP1_BTN_FN) | SP1_BTN_BIT(SP1_BTN_FWD);
@@ -216,11 +219,88 @@ static void test_mode1_echo_energy_leds(void) {
     TEST_ASSERT(leds.track[3] <= 20U);
 }
 
+static void test_mode2_f3_decoupled_and_mode5_sub_audition(void) {
+    sp1_dub_ui_mapper_t ui;
+    sp1_dub_seq_t seq;
+    sp1_controls_snapshot_t snap;
+
+    sp1_dub_ui_init(&ui);
+    sp1_dub_seq_init(&seq);
+    make_snap(&snap, 2000U, 2000U, 2000U, 2000U);
+    sp1_dub_ui_set_mode(&ui, &snap, SP1_DUB_UI_MODE_CHORD);
+
+    /* Set known initial state: chord_groove = SKANK (0), sub_octave = 0 */
+    sp1_dub_seq_set_chord_groove(&seq, SP1_DUB_GROOVE_SKANK);
+    sp1_dub_seq_set_sub_octave(&seq, 0U);
+
+    /* Hold T3 (Sub) + move F3 high -> sub_octave becomes 1, chord_groove stays SKANK */
+    snap.buttons_down = SP1_BTN_BIT(SP1_BTN_TRACK_3);
+    snap.buttons_pressed = SP1_BTN_BIT(SP1_BTN_TRACK_3);
+    sp1_dub_ui_update_ex(&ui, &seq, &snap, 20U);
+    make_snap(&snap, 2000U, 2000U, 3900U, 2000U);
+    snap.buttons_down = SP1_BTN_BIT(SP1_BTN_TRACK_3);
+    sp1_dub_ui_update_ex(&ui, &seq, &snap, 20U);
+    TEST_ASSERT_EQ_U32(1U, seq.sub_octave);
+    TEST_ASSERT_EQ_INT(SP1_DUB_GROOVE_SKANK, seq.chord_groove);
+
+    /* Release T3, then Hold T2 (Chord) + move F3 low -> chord_groove stays/changes, sub_octave remains 1 */
+    make_snap(&snap, 2000U, 2000U, 3900U, 2000U);
+    snap.buttons_released = SP1_BTN_BIT(SP1_BTN_TRACK_3);
+    sp1_dub_ui_update_ex(&ui, &seq, &snap, 20U);
+
+    make_snap(&snap, 2000U, 2000U, 2000U, 2000U);
+    snap.buttons_down = SP1_BTN_BIT(SP1_BTN_TRACK_2);
+    snap.buttons_pressed = SP1_BTN_BIT(SP1_BTN_TRACK_2);
+    sp1_dub_ui_update_ex(&ui, &seq, &snap, 20U);
+    make_snap(&snap, 2000U, 2000U, 3900U, 2000U);
+    snap.buttons_down = SP1_BTN_BIT(SP1_BTN_TRACK_2);
+    sp1_dub_ui_update_ex(&ui, &seq, &snap, 20U);
+    TEST_ASSERT_EQ_INT(SP1_DUB_GROOVE_EUCLID, seq.chord_groove);
+    TEST_ASSERT_EQ_U32(1U, seq.sub_octave);
+
+    /* Mode 5 Sub Bass pad audition follows active chord root key + sub_octave */
+    make_snap(&snap, 2000U, 2000U, 2000U, 2000U);
+    sp1_dub_ui_set_mode(&ui, &snap, SP1_DUB_UI_MODE_VOICE);
+    sp1_dub_seq_set_chord_root(&seq, 53U); /* F3 (pitch class 5) */
+    sp1_dub_seq_set_sub_octave(&seq, 0U);  /* C1-B1 -> F1 = 29 */
+
+    snap.buttons_down = SP1_BTN_BIT(SP1_BTN_TRACK_3);
+    snap.buttons_pressed = SP1_BTN_BIT(SP1_BTN_TRACK_3);
+    sp1_dub_ui_update_ex(&ui, &seq, &snap, 20U);
+    snap.buttons_down = 0U;
+    snap.buttons_pressed = 0U;
+    snap.buttons_released = SP1_BTN_BIT(SP1_BTN_TRACK_3);
+    sp1_dub_ui_update_ex(&ui, &seq, &snap, 20U);
+
+    sp1_seq_trigger_event_t trigs[4];
+    uint32_t n = sp1_dub_seq_process_block(&seq, 0ULL, 80U, trigs, 4U);
+    TEST_ASSERT_EQ_U32(1U, n);
+    TEST_ASSERT_EQ_U32(SP1_DUB_TRACK_SUB, trigs[0].track);
+    TEST_ASSERT_EQ_U32(29U, trigs[0].midi_note);
+
+    /* Octave 1 -> F2 = 41 */
+    sp1_dub_seq_set_sub_octave(&seq, 1U);
+    snap.buttons_down = SP1_BTN_BIT(SP1_BTN_TRACK_3);
+    snap.buttons_pressed = SP1_BTN_BIT(SP1_BTN_TRACK_3);
+    snap.buttons_released = 0U;
+    sp1_dub_ui_update_ex(&ui, &seq, &snap, 20U);
+    snap.buttons_down = 0U;
+    snap.buttons_pressed = 0U;
+    snap.buttons_released = SP1_BTN_BIT(SP1_BTN_TRACK_3);
+    sp1_dub_ui_update_ex(&ui, &seq, &snap, 20U);
+
+    n = sp1_dub_seq_process_block(&seq, 80ULL, 80U, trigs, 4U);
+    TEST_ASSERT_EQ_U32(1U, n);
+    TEST_ASSERT_EQ_U32(SP1_DUB_TRACK_SUB, trigs[0].track);
+    TEST_ASSERT_EQ_U32(41U, trigs[0].midi_note);
+}
+
 int main(void) {
     RUN_TEST(test_fn_mode_cycling_and_poweroff);
     RUN_TEST(test_standalone_volume_and_play);
     RUN_TEST(test_anti_clobber_fader_latch);
     RUN_TEST(test_fn_dub_moves_overlay_while_playing);
     RUN_TEST(test_mode1_echo_energy_leds);
+    RUN_TEST(test_mode2_f3_decoupled_and_mode5_sub_audition);
     return sp1_test_summary();
 }

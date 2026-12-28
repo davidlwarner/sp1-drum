@@ -206,6 +206,11 @@ void sp1_engine_render_block(uint64_t frame,
     if (g_dub_synth.chord.active) { block_flags |= (1U << 1U); }
     if (g_dub_synth.sub.active) { block_flags |= (1U << 2U); }
     if (g_dub_synth.perc.active) { block_flags |= (1U << 3U); }
+    for (uint32_t i = 0U; i < trig_count; ++i) {
+        if (triggers[i].track < SP1_DUB_NUM_TRACKS) {
+            block_flags |= (1U << triggers[i].track);
+        }
+    }
     if (g_dub_ui.fn_moves_active) { block_flags |= (1U << 4U); }
     if (g_dub_ui.dsp.delay_hold_mode != 0U) { block_flags |= (1U << 5U); }
     if (g_dub_ui.dsp.delay_reverse) { block_flags |= (1U << 8U); }
