@@ -209,6 +209,8 @@ static void test_surface_generator(void) {
 
     float peak = 0.0f;
     float sum_sq = 0.0f;
+    float max_step_r = 0.0f;
+    float prev_r = 0.0f;
     uint32_t total = 0U;
 
     for (uint32_t b = 0U; b < 100U; ++b) {
@@ -216,10 +218,17 @@ static void test_surface_generator(void) {
                                     dry_l, dry_r, send_l, send_r,
                                     NULL, NULL, NULL, BLOCK_FRAMES);
         for (uint32_t i = 0U; i < BLOCK_FRAMES; ++i) {
-            TEST_ASSERT(isfinite(dry_l[i]));
+            TEST_ASSERT(isfinite(dry_l[i]) && isfinite(dry_r[i]));
             if (fabsf(dry_l[i]) > peak) {
                 peak = fabsf(dry_l[i]);
             }
+            if (total > 0U) {
+                const float dr = fabsf(dry_r[i] - prev_r);
+                if (dr > max_step_r) {
+                    max_step_r = dr;
+                }
+            }
+            prev_r = dry_r[i];
             sum_sq += dry_l[i] * dry_l[i];
             total++;
         }
@@ -227,6 +236,7 @@ static void test_surface_generator(void) {
     const float rms = sqrtf(sum_sq / (float)total);
     TEST_ASSERT(peak > 0.002f);
     TEST_ASSERT(rms < 0.08f); /* Subtle vinyl/tape noise floor, never loud */
+    TEST_ASSERT(max_step_r < 0.08f); /* Smooth 12 kHz -> 48 kHz R-channel interpolation */
 }
 
 static void test_all_kits_simultaneous_triggers(void) {

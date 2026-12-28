@@ -27,6 +27,8 @@ extern "C" {
 #define SP1_DUB_SEQ_NUM_TRACKS          4U
 #define SP1_DUB_SEQ_SUB_STEPS           16U
 #define SP1_DUB_SEQ_MAX_BLOCK_TRIGGERS  16U
+#define SP1_DUB_SEQ_PENDING_CAP         32U
+#define SP1_DUB_SEQ_MIDI_CLK_CAP        16U
 #define SP1_DUB_SEQ_NUM_KITS            4U
 #define SP1_DUB_SEQ_SWING_MIN           0.50f
 #define SP1_DUB_SEQ_SWING_MAX           0.66f
@@ -88,7 +90,14 @@ typedef struct {
     uint8_t pad[5];
 } sp1_dub_midi_active_t;
 
-/* Complete Dub Sequencer State. Static RAM: ~884 bytes (zero dynamic allocation). */
+/* Deferred outgoing USB-MIDI Clock (0xF8) / Start (0xFA) event aligned to audio grid. */
+typedef struct {
+    uint64_t sample_frame;
+    uint8_t status;
+    uint8_t pad[7];
+} sp1_dub_midi_clk_evt_t;
+
+/* Complete Dub Sequencer State. Static RAM: ~1.5 KB (zero dynamic allocation). */
 typedef struct {
     sp1_clock_sync_t clock;
     sp1_dub_seq_track_t tracks[SP1_DUB_SEQ_NUM_TRACKS];
@@ -97,8 +106,11 @@ typedef struct {
     sp1_dub_manual_trig_t manual_q[8];
     uint8_t manual_count;
 
-    sp1_seq_trigger_event_t pending_q[SP1_DUB_SEQ_MAX_BLOCK_TRIGGERS];
+    sp1_seq_trigger_event_t pending_q[SP1_DUB_SEQ_PENDING_CAP];
     uint8_t pending_count;
+
+    sp1_dub_midi_clk_evt_t midi_clk_q[SP1_DUB_SEQ_MIDI_CLK_CAP];
+    uint8_t midi_clk_count;
 
     sp1_dub_midi_active_t midi_active[SP1_DUB_SEQ_NUM_TRACKS];
 

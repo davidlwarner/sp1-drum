@@ -1289,7 +1289,10 @@ static SP1_DUB_NOINLINE void render_surface_block(sp1_dub_surface_t *sf,
     const float thresh = 0.9968f - (0.0048f * level);
     const float pos_imp = 0.65f * level;
     const float neg_imp = -0.45f * level;
-    float prev_s = ((hiss_lp - hiss_hp) * hiss_gain) + ((crack_lp - crack_hp) * 0.35f);
+    const float init_hiss = (hiss_lp - hiss_hp) * hiss_gain;
+    const float init_crack = (crack_lp - crack_hp) * 0.35f;
+    float prev_l = init_hiss + init_crack;
+    float prev_r = (init_hiss * 0.92f) - (init_crack * 0.85f);
 
     /* Band-limited tape hiss (~300 Hz..4.5 kHz) & vinyl crackle clocked at 12 kHz (4x) */
     uint32_t n = 0U;
@@ -1317,10 +1320,10 @@ static SP1_DUB_NOINLINE void render_surface_block(sp1_dub_surface_t *sf,
         if (step_n > 4U) {
             step_n = 4U;
         }
-        const float dsl = (curr_l - prev_s) * 0.25f;
-        const float dsr = (curr_r - prev_s) * 0.25f;
-        float sl = prev_s;
-        float sr = prev_s;
+        const float dsl = (curr_l - prev_l) * 0.25f;
+        const float dsr = (curr_r - prev_r) * 0.25f;
+        float sl = prev_l;
+        float sr = prev_r;
         for (uint32_t k = 0U; k < step_n; ++k) {
             sl += dsl;
             sr += dsr;
@@ -1330,7 +1333,8 @@ static SP1_DUB_NOINLINE void render_surface_block(sp1_dub_surface_t *sf,
             out_send_l[idx] += sl * 0.35f;
             out_send_r[idx] += sr * 0.35f;
         }
-        prev_s = curr_l;
+        prev_l = curr_l;
+        prev_r = curr_r;
         n += step_n;
     }
 

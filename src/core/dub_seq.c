@@ -139,6 +139,7 @@ void sp1_dub_seq_init(sp1_dub_seq_t *seq) {
     memset(seq, 0, sizeof(*seq));
 
     sp1_clock_init(&seq->clock);
+    seq->clock.defer_midi_tx = true;
     sp1_clock_set_midi_passthrough(&seq->clock, dub_midi_rx_passthrough, seq);
 
     seq->rng = 0xD0B70123U;
@@ -194,6 +195,7 @@ void sp1_dub_seq_start(sp1_dub_seq_t *seq) {
         seq->tracks[t].current_step = 0U;
     }
     seq->pending_count = 0U;
+    seq->midi_clk_count = 0U;
     seq->last_beat_step = 0U;
     seq->beat_tick_accum = 0U;
     sp1_clock_start(&seq->clock);
@@ -204,6 +206,7 @@ void sp1_dub_seq_stop(sp1_dub_seq_t *seq) {
         return;
     }
     seq->pending_count = 0U;
+    seq->midi_clk_count = 0U;
     for (uint8_t t = 0U; t < SP1_DUB_SEQ_NUM_TRACKS; ++t) {
         if (seq->midi_active[t].active) {
             sp1_midi_msg_t off_msg;
@@ -511,6 +514,42 @@ static void push_trigger(sp1_seq_trigger_event_t *out_triggers,
     ev->slide = slide;
 }
 
+static void flush_all_midi_notes_off(sp1_dub_seq_t *seq, uint64_t frame) {
+    for (uint8_t t = 0U; t < SP1_DUB_SEQ_NUM_TRACKS; ++t) {
+        emit_midi_note_off_if_active(seq, t, frame);
+    }
+}
+
+static void enqueue_midi_clk_tx(sp1_dub_seq_t *seq, uint64_t sample_frame, uint8_t status) {
+    if (status == 0U || seq->midi_clk_count >= SP1_DUB_SEQ_MIDI_CLK_CAP) {
+        return;
+    }
+    sp1_dub_midi_clk_evt_t *ev = &seq->midi_clk_q[seq->midi_clk_count++];
+    ev->sample_frame = sample_frame;
+    ev->status = status;
+}
+
+static void drain_midi_clk_tx(sp1_dub_seq_t *seq, uint64_t block_end_frame) {
+    uint8_t write_idx = 0U;
+    for (uint8_t i = 0U; i < seq->midi_clk_count; ++i) {
+        const sp1_dub_midi_clk_evt_t *ev = &seq->midi_clk_q[i];
+        if (ev->sample_frame < block_end_frame) {
+            sp1_midi_msg_t msg;
+            msg.timestamp_us = sp1_clock_frame_to_us(ev->sample_frame);
+            msg.status = ev->status;
+            msg.data1 = 0U;
+            msg.data2 = 0U;
+            (void)sp1_hal_midi_send(&msg);
+        } else {
+            if (write_idx != i) {
+                seq->midi_clk_q[write_idx] = seq->midi_clk_q[i];
+            }
+            write_idx++;
+        }
+    }
+    seq->midi_clk_count = write_idx;
+}
+
 static void enqueue_pending_trigger(sp1_dub_seq_t *seq,
                                     uint64_t target_frame,
                                     uint32_t gate_frames,
@@ -520,7 +559,7 @@ static void enqueue_pending_trigger(sp1_dub_seq_t *seq,
                                     uint8_t midi_note,
                                     bool accent,
                                     bool slide) {
-    if (seq->pending_count >= SP1_DUB_SEQ_MAX_BLOCK_TRIGGERS) {
+    if (seq->pending_count >= SP1_DUB_SEQ_PENDING_CAP) {
         return;
     }
     sp1_seq_trigger_event_t *ev = &seq->pending_q[seq->pending_count++];
@@ -597,18 +636,33 @@ uint32_t sp1_dub_seq_process_block(sp1_dub_seq_t *seq,
     const uint32_t step_frames = sp1_clock_get_step_frames(&seq->clock);
 
     for (uint32_t e = 0U; e < num_clk; ++e) {
+        if (clk_events[e].type == SP1_CLOCK_EVT_STOP) {
+            seq->pending_count = 0U;
+            seq->midi_clk_count = 0U;
+            out_count = 0U;
+            flush_all_midi_notes_off(seq, block_start_frame);
+            continue;
+        }
         if (clk_events[e].type == SP1_CLOCK_EVT_START) {
+            flush_all_midi_notes_off(seq, block_start_frame);
             for (uint8_t t = 0U; t < SP1_DUB_SEQ_NUM_TRACKS; ++t) {
                 seq->tracks[t].tick_accum = 0U;
                 seq->tracks[t].current_step = 0U;
             }
             seq->pending_count = 0U;
+            seq->midi_clk_count = 0U;
             seq->last_beat_step = 0U;
             seq->beat_tick_accum = 0U;
+            if (clk_events[e].midi_tx_status != 0U) {
+                enqueue_midi_clk_tx(seq, clk_events[e].sample_frame, clk_events[e].midi_tx_status);
+            }
             continue;
         }
         if (clk_events[e].type != SP1_CLOCK_EVT_TICK) {
             continue;
+        }
+        if (clk_events[e].midi_tx_status != 0U) {
+            enqueue_midi_clk_tx(seq, clk_events[e].sample_frame, clk_events[e].midi_tx_status);
         }
 
         /* Exact division-free quarter-note beat index [0..3] for Side LED chaser */
@@ -717,7 +771,11 @@ uint32_t sp1_dub_seq_process_block(sp1_dub_seq_t *seq,
         }
     }
 
-    /* 4. Insertion-sort out_triggers by block_offset (required by segment renderer)
+    /* 4. Emit deferred outgoing USB-MIDI Start (0xFA) / Clock (0xF8) due in this block
+     *    so external gear stays phase-locked to the straight audio grid. */
+    drain_midi_clk_tx(seq, block_end_frame);
+
+    /* 5. Insertion-sort out_triggers by block_offset (required by segment renderer)
      *    and emit outgoing USB-MIDI Note On in monotonic timestamp order. */
     if (out_triggers != NULL) {
         for (uint32_t i = 1U; i < out_count; ++i) {

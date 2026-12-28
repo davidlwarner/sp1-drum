@@ -14,7 +14,7 @@ static void init_host_hal(void) {
 }
 
 static void test_sram_and_kits(void) {
-    TEST_ASSERT(sizeof(sp1_dub_seq_t) < 1024U);
+    TEST_ASSERT(sizeof(sp1_dub_seq_t) < 2048U);
 
     sp1_dub_seq_t seq;
     sp1_dub_seq_init(&seq);
@@ -263,6 +263,55 @@ static void test_negative_nudge_sorted_swing_prob_and_midi_note_off(void) {
     sp1_hal_shutdown();
 }
 
+static void test_deferred_midi_clock_and_ext_stop_cleanup(void) {
+    init_host_hal();
+    sp1_dub_seq_t seq;
+    sp1_dub_seq_init(&seq);
+    TEST_ASSERT(seq.clock.defer_midi_tx);
+    sp1_dub_seq_set_bpm_x100(&seq, 12000U);
+    sp1_dub_seq_start(&seq);
+
+    sp1_seq_trigger_event_t trigs[SP1_DUB_SEQ_MAX_BLOCK_TRIGGERS];
+
+    /* Block 0 [0..96): Start (0xFA) and tick 0 (0xF8) must be deferred to frame 1680, not sent early */
+    uint32_t n = sp1_dub_seq_process_block(&seq, 0ULL, BLOCK_FRAMES, trigs, SP1_DUB_SEQ_MAX_BLOCK_TRIGGERS);
+    TEST_ASSERT_EQ_U32(0U, n);
+    TEST_ASSERT(seq.midi_clk_count >= 2U);
+    TEST_ASSERT_EQ_U32(SP1_MIDI_STATUS_START, seq.midi_clk_q[0].status);
+    TEST_ASSERT(seq.midi_clk_q[0].sample_frame == (uint64_t)SP1_DUB_SEQ_LOOKAHEAD_FRAMES);
+
+    /* Advance past lookahead frame 1680: deferred Start/Clock drain together with straight-grid triggers */
+    bool fired_at_grid = false;
+    for (uint32_t b = 1U; b < 25U; ++b) {
+        n = sp1_dub_seq_process_block(
+            &seq, (uint64_t)b * BLOCK_FRAMES, BLOCK_FRAMES, trigs, SP1_DUB_SEQ_MAX_BLOCK_TRIGGERS);
+        if (n > 0U) {
+            fired_at_grid = true;
+            /* Once block_end > 1680, the Start (0xFA) event has drained */
+            for (uint8_t k = 0U; k < seq.midi_clk_count; ++k) {
+                TEST_ASSERT(seq.midi_clk_q[k].status != SP1_MIDI_STATUS_START);
+            }
+            break;
+        }
+    }
+    TEST_ASSERT(fired_at_grid);
+
+    /* Queue active MIDI note and pending lookahead triggers, then inject external MIDI Stop (0xFC) */
+    sp1_dub_seq_trigger_manual(&seq, 1U, 48U, 112U, false);
+    (void)sp1_dub_seq_process_block(&seq, 25ULL * BLOCK_FRAMES, BLOCK_FRAMES, trigs, SP1_DUB_SEQ_MAX_BLOCK_TRIGGERS);
+    TEST_ASSERT(seq.midi_active[1].active);
+
+    /* UMP 32-bit System Real-Time Stop (0xFC): mt=0x1, status=0xFC */
+    sp1_hal_midi_on_rx_ump32(0x10FC0000U);
+    n = sp1_dub_seq_process_block(&seq, 26ULL * BLOCK_FRAMES, BLOCK_FRAMES, trigs, SP1_DUB_SEQ_MAX_BLOCK_TRIGGERS);
+    TEST_ASSERT_EQ_U32(0U, n);
+    TEST_ASSERT_EQ_U32(0U, seq.pending_count);
+    TEST_ASSERT_EQ_U32(0U, seq.midi_clk_count);
+    TEST_ASSERT(!seq.midi_active[1].active);
+
+    sp1_hal_shutdown();
+}
+
 int main(void) {
     RUN_TEST(test_sram_and_kits);
     RUN_TEST(test_chord_grooves_and_triggers);
@@ -270,5 +319,6 @@ int main(void) {
     RUN_TEST(test_manual_trigger_and_mute);
     RUN_TEST(test_nudge_and_sub_euclid);
     RUN_TEST(test_negative_nudge_sorted_swing_prob_and_midi_note_off);
+    RUN_TEST(test_deferred_midi_clock_and_ext_stop_cleanup);
     return sp1_test_summary();
 }
