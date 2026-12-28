@@ -15,6 +15,9 @@ static sp1_dub_synth_t g_dub_synth;
 static sp1_dub_delay_t g_dub_delay;
 static uint8_t g_applied_kit_seq = 0U;
 static uint8_t g_applied_purge_seq = 0U;
+static sp1_dub_ui_dsp_params_t g_last_dsp;
+static uint32_t g_last_bpm_x100 = 0U;
+static bool g_dsp_synced = false;
 
 /* Static RAM: 7 * 96 * 4 B = 2,688 B audio callback float block buffers */
 static float g_dub_dry_l[SP1_AUDIO_BLOCK_FRAMES];
@@ -36,6 +39,8 @@ void sp1_engine_init(void) {
     sp1_dub_delay_init(&g_dub_delay);
     g_applied_kit_seq = 0U;
     g_applied_purge_seq = 0U;
+    g_last_bpm_x100 = 0U;
+    g_dsp_synced = false;
 }
 
 void sp1_engine_reset_ui_latch(void) {
@@ -58,52 +63,100 @@ void sp1_engine_poll_ui(const sp1_controls_snapshot_t *snap, uint32_t dt_ms) {
 
     const sp1_dub_ui_dsp_params_t *dsp = sp1_dub_ui_get_dsp_params(&g_dub_ui);
     if (dsp != NULL) {
+        bool force = !g_dsp_synced;
         if (dsp->kit_change_seq != g_applied_kit_seq) {
             sp1_dub_voices_load_kit(&g_dub_synth, dsp->active_kit);
             g_applied_kit_seq = dsp->kit_change_seq;
+            force = true;
         }
 
-        sp1_dub_voices_set_bpm(&g_dub_synth,
-                               (float)sp1_dub_seq_get_bpm_x100(&g_dub_seq) * 0.01f);
-        sp1_dub_voices_set_chord_engine(&g_dub_synth,
-                                        (sp1_dub_chord_engine_t)dsp->chord_engine);
-        sp1_dub_voices_set_chord_voicing(&g_dub_synth,
-                                         (sp1_dub_voicing_t)dsp->chord_voicing);
-        sp1_dub_voices_set_chord_inversion(&g_dub_synth, dsp->chord_inversion);
-        sp1_dub_voices_set_surface(&g_dub_synth, dsp->surface_level);
+        const uint32_t bpm_x100 = sp1_dub_seq_get_bpm_x100(&g_dub_seq);
+        if (force || bpm_x100 != g_last_bpm_x100) {
+            sp1_dub_voices_set_bpm(&g_dub_synth, (float)bpm_x100 * 0.01f);
+            g_last_bpm_x100 = bpm_x100;
+        }
+        if (force || dsp->chord_engine != g_last_dsp.chord_engine) {
+            sp1_dub_voices_set_chord_engine(&g_dub_synth,
+                                            (sp1_dub_chord_engine_t)dsp->chord_engine);
+        }
+        if (force || dsp->chord_voicing != g_last_dsp.chord_voicing) {
+            sp1_dub_voices_set_chord_voicing(&g_dub_synth,
+                                             (sp1_dub_voicing_t)dsp->chord_voicing);
+        }
+        if (force || dsp->chord_inversion != g_last_dsp.chord_inversion) {
+            sp1_dub_voices_set_chord_inversion(&g_dub_synth, dsp->chord_inversion);
+        }
+        if (force || dsp->surface_level != g_last_dsp.surface_level) {
+            sp1_dub_voices_set_surface(&g_dub_synth, dsp->surface_level);
+        }
 
         for (uint8_t t = 0U; t < SP1_DUB_NUM_TRACKS; ++t) {
             for (uint8_t p = 0U; p < SP1_DUB_NUM_VOICE_PARAMS; ++p) {
-                sp1_dub_voices_set_voice_param(&g_dub_synth, t, p, dsp->voice_params[t][p]);
+                if (force || dsp->voice_params[t][p] != g_last_dsp.voice_params[t][p]) {
+                    sp1_dub_voices_set_voice_param(&g_dub_synth, t, p, dsp->voice_params[t][p]);
+                }
             }
-            sp1_dub_voices_set_track_mix(&g_dub_synth,
-                                         t,
-                                         dsp->track_level[t],
-                                         dsp->track_pan[t],
-                                         dsp->track_delay_send[t],
-                                         dsp->track_tone[t]);
+            if (force ||
+                dsp->track_level[t] != g_last_dsp.track_level[t] ||
+                dsp->track_pan[t] != g_last_dsp.track_pan[t] ||
+                dsp->track_delay_send[t] != g_last_dsp.track_delay_send[t] ||
+                dsp->track_tone[t] != g_last_dsp.track_tone[t]) {
+                sp1_dub_voices_set_track_mix(&g_dub_synth,
+                                             t,
+                                             dsp->track_level[t],
+                                             dsp->track_pan[t],
+                                             dsp->track_delay_send[t],
+                                             dsp->track_tone[t]);
+            }
         }
 
-        sp1_dub_delay_set_route(&g_dub_delay, (sp1_dub_route_t)dsp->delay_route);
-        sp1_dub_delay_set_params(&g_dub_delay,
-                                 dsp->delay_feedback,
-                                 dsp->delay_cutoff,
-                                 dsp->delay_drive_res,
-                                 dsp->delay_wet);
-        sp1_dub_delay_set_time(&g_dub_delay, dsp->delay_time, dsp->delay_free_dragging);
-        sp1_dub_delay_set_ratio_preset(&g_dub_delay,
-                                       (sp1_dub_ratio_preset_t)dsp->delay_ratio_preset);
-        sp1_dub_delay_set_wow(&g_dub_delay, dsp->delay_wow);
-        sp1_dub_delay_set_throw(&g_dub_delay, dsp->delay_throw);
-        sp1_dub_delay_set_hold(&g_dub_delay, (sp1_dub_hold_mode_t)dsp->delay_hold_mode);
-        sp1_dub_delay_set_hold_speed(&g_dub_delay,
-                                     (sp1_dub_hold_speed_t)dsp->delay_hold_speed);
-        sp1_dub_delay_set_reverse(&g_dub_delay, dsp->delay_reverse);
+        if (force || dsp->delay_route != g_last_dsp.delay_route) {
+            sp1_dub_delay_set_route(&g_dub_delay, (sp1_dub_route_t)dsp->delay_route);
+        }
+        if (force ||
+            dsp->delay_feedback != g_last_dsp.delay_feedback ||
+            dsp->delay_cutoff != g_last_dsp.delay_cutoff ||
+            dsp->delay_drive_res != g_last_dsp.delay_drive_res ||
+            dsp->delay_wet != g_last_dsp.delay_wet) {
+            sp1_dub_delay_set_params(&g_dub_delay,
+                                     dsp->delay_feedback,
+                                     dsp->delay_cutoff,
+                                     dsp->delay_drive_res,
+                                     dsp->delay_wet);
+        }
+        if (force ||
+            dsp->delay_time != g_last_dsp.delay_time ||
+            dsp->delay_free_dragging != g_last_dsp.delay_free_dragging) {
+            sp1_dub_delay_set_time(&g_dub_delay, dsp->delay_time, dsp->delay_free_dragging);
+        }
+        if (force || dsp->delay_ratio_preset != g_last_dsp.delay_ratio_preset) {
+            sp1_dub_delay_set_ratio_preset(&g_dub_delay,
+                                           (sp1_dub_ratio_preset_t)dsp->delay_ratio_preset);
+        }
+        if (force || dsp->delay_wow != g_last_dsp.delay_wow) {
+            sp1_dub_delay_set_wow(&g_dub_delay, dsp->delay_wow);
+        }
+        if (force || dsp->delay_throw != g_last_dsp.delay_throw) {
+            sp1_dub_delay_set_throw(&g_dub_delay, dsp->delay_throw);
+        }
+        if (force || dsp->delay_hold_mode != g_last_dsp.delay_hold_mode) {
+            sp1_dub_delay_set_hold(&g_dub_delay, (sp1_dub_hold_mode_t)dsp->delay_hold_mode);
+        }
+        if (force || dsp->delay_hold_speed != g_last_dsp.delay_hold_speed) {
+            sp1_dub_delay_set_hold_speed(&g_dub_delay,
+                                         (sp1_dub_hold_speed_t)dsp->delay_hold_speed);
+        }
+        if (force || dsp->delay_reverse != g_last_dsp.delay_reverse) {
+            sp1_dub_delay_set_reverse(&g_dub_delay, dsp->delay_reverse);
+        }
 
         if (dsp->delay_purge_seq != g_applied_purge_seq) {
             sp1_dub_delay_trigger_purge(&g_dub_delay);
             g_applied_purge_seq = dsp->delay_purge_seq;
         }
+
+        g_last_dsp = *dsp;
+        g_dsp_synced = true;
     }
 }
 
