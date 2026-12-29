@@ -1,7 +1,6 @@
 .git/
 build/
-build-host/
-build-host-clang/
+build-*/
 graphify-out/
 *.bin
 *.elf
