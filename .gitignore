@@ -55,7 +55,7 @@ dkms.conf
 
 # Build outputs
 build/
-build-host/
+build-*/
 
 # Local reference repositories
 reference/
