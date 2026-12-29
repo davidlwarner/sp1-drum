@@ -173,10 +173,75 @@ static void test_hiphop_fx_echo_comp_grit_crackle_isolator(void) {
     TEST_ASSERT(tail_peak > 0.04f);
 }
 
+static void test_hiphop_fx_isolator_slow_deadzone_exit(void) {
+    static sp1_hh_fx_t fx;
+    sp1_hh_fx_init(&fx);
+    sp1_hh_fx_set_tape_params(&fx, 0.0f, 0.0f, 0.0f, 0.50f);
+
+    /* Nudge isolator gently across the 0.45 deadzone boundary (< 0.002f step) */
+    sp1_hh_fx_set_main_params(&fx, 0.0f, 0.4505f, 0.0f, 0.0f);
+    sp1_hh_fx_set_main_params(&fx, 0.0f, 0.4495f, 0.0f, 0.0f);
+
+    float dry_l[SP1_AUDIO_BLOCK_FRAMES], dry_r[SP1_AUDIO_BLOCK_FRAMES];
+    float out_l[SP1_AUDIO_BLOCK_FRAMES], out_r[SP1_AUDIO_BLOCK_FRAMES];
+    uint32_t phase = 0U;
+    float peak = 0.0f;
+    for (uint32_t b = 0U; b < 20U; ++b) {
+        fill_sine_block(dry_l, dry_r, SP1_AUDIO_BLOCK_FRAMES, &phase, 440.0f, 0.5f);
+        sp1_hh_fx_process_block(&fx, 8000U, dry_l, dry_r, NULL, NULL, NULL, NULL, NULL,
+                                out_l, out_r, NULL, SP1_AUDIO_BLOCK_FRAMES);
+        for (uint32_t i = 0U; i < SP1_AUDIO_BLOCK_FRAMES; ++i) {
+            if (fabsf(out_l[i]) > peak) { peak = fabsf(out_l[i]); }
+        }
+    }
+    /* Must NOT produce silence from zeroed SVF coefficients */
+    TEST_ASSERT(peak > 0.35f);
+}
+
+static void test_hiphop_fx_djfx_smooth_wrap(void) {
+    static sp1_hh_fx_t fx;
+    sp1_hh_fx_init(&fx);
+    sp1_hh_fx_set_main_params(&fx, 0.0f, 0.50f, 0.0f, 0.0f);
+    sp1_hh_fx_set_tape_params(&fx, 0.0f, 0.0f, 0.0f, 0.50f);
+
+    float dry_l[SP1_AUDIO_BLOCK_FRAMES], dry_r[SP1_AUDIO_BLOCK_FRAMES];
+    float out_l[SP1_AUDIO_BLOCK_FRAMES], out_r[SP1_AUDIO_BLOCK_FRAMES];
+    uint32_t phase = 0U;
+
+    /* Pre-fill buffer with smooth 100 Hz sine wave (small per-sample slope <= 0.007) */
+    for (uint32_t b = 0U; b < 120U; ++b) {
+        fill_sine_block(dry_l, dry_r, SP1_AUDIO_BLOCK_FRAMES, &phase, 100.0f, 0.5f);
+        sp1_hh_fx_process_block(&fx, 2400U, dry_l, dry_r, NULL, NULL, NULL, NULL, NULL,
+                                out_l, out_r, NULL, SP1_AUDIO_BLOCK_FRAMES);
+    }
+
+    /* Engage DJFX Looper at 1.0x pitch and measure max sample-to-sample step across multiple wraps */
+    sp1_hh_fx_set_live_mfx(&fx, false, true, SP1_HH_DJFX_DIV_1_16, 1.0f, false);
+    float prev = 0.0f;
+    bool have_prev = false;
+    float max_step = 0.0f;
+    for (uint32_t b = 0U; b < 80U; ++b) {
+        sp1_hh_fx_process_block(&fx, 2400U, dry_l, dry_r, NULL, NULL, NULL, NULL, NULL,
+                                out_l, out_r, NULL, SP1_AUDIO_BLOCK_FRAMES);
+        for (uint32_t i = 0U; i < SP1_AUDIO_BLOCK_FRAMES; ++i) {
+            if (b >= 1U && have_prev) {
+                const float d = fabsf(out_l[i] - prev);
+                if (d > max_step) { max_step = d; }
+            }
+            prev = out_l[i];
+            have_prev = true;
+        }
+    }
+    /* Smooth pre-roll crossfade keeps wrap discontinuity tiny (a 32-frame jump at 100 Hz would be >0.35) */
+    TEST_ASSERT(max_step < 0.08f);
+}
+
 int main(void) {
     RUN_TEST(test_hiphop_fx_sram_budget);
     RUN_TEST(test_hiphop_fx_vinyl_brake_stop_and_release);
     RUN_TEST(test_hiphop_fx_djfx_looper_holds_audio);
     RUN_TEST(test_hiphop_fx_echo_comp_grit_crackle_isolator);
+    RUN_TEST(test_hiphop_fx_isolator_slow_deadzone_exit);
+    RUN_TEST(test_hiphop_fx_djfx_smooth_wrap);
     return sp1_test_summary();
 }

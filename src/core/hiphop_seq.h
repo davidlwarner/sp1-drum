@@ -66,9 +66,9 @@ typedef struct {
     sp1_euclid_pattern_t euclid;
     uint8_t template_vel[SP1_HH_SEQ_TEMPLATE_STEPS]; /* 0=off, 1=ghost, 2=norm, 3=accent */
     uint8_t current_step;       /* [0..steps-1] */
-    uint8_t tick_accum;         /* 0..5 ticks per 16th step */
     uint8_t rotation;
     uint8_t steps;              /* [1..32], default 16 */
+    uint8_t pad_steps;
     float density;              /* [0..1]: 0.50=kit template, <0.5=thin, >0.5=Euclidean fills */
     float nudge_ms;             /* Dilla pocket offset [-35..+35 ms] */
     int32_t nudge_frames;

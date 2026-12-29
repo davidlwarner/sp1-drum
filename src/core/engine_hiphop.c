@@ -61,7 +61,15 @@ void sp1_engine_poll_ui(const sp1_controls_snapshot_t *snap, uint32_t dt_ms) {
         if (dsp->kit_change_seq != g_applied_kit_seq) {
             sp1_hh_voices_load_kit(&g_hh_synth, dsp->active_kit);
             g_applied_kit_seq = dsp->kit_change_seq;
-            force = true;
+            /* Mirror the kit values already applied by sp1_hh_voices_load_kit() into g_last_dsp
+             * so we avoid 16x redundant sp1_hh_voices_set_voice_param() libm spikes in this 2 ms block. */
+            for (uint8_t t = 0U; t < SP1_HH_NUM_TRACKS; ++t) {
+                for (uint8_t p = 0U; p < SP1_HH_NUM_VOICE_PARAMS; ++p) {
+                    g_last_dsp.voice_params[t][p] = g_hh_synth.voice_params[t][p];
+                }
+            }
+            g_last_dsp.chord_engine = (uint8_t)g_hh_synth.chord.engine;
+            g_last_dsp.root_bass_level = g_hh_synth.voice_params[SP1_HH_TRACK_CHORD][2];
         }
 
         const uint32_t bpm_x100 = sp1_hh_seq_get_bpm_x100(&g_hh_seq);
@@ -151,7 +159,21 @@ void sp1_engine_poll_ui(const sp1_controls_snapshot_t *snap, uint32_t dt_ms) {
 
 void sp1_engine_stop_transport(void) {
     sp1_hh_seq_stop(&g_hh_seq);
-    sp1_hh_fx_set_live_mfx(&g_hh_fx, false, false, SP1_HH_DJFX_DIV_1_16, 0.92f, false);
+    sp1_hh_seq_set_drum_drop(&g_hh_seq, false);
+    sp1_clock_set_tempo_bend(&g_hh_seq.clock, 0);
+    g_hh_ui.fn_mfx_active = false;
+    g_hh_ui.prev_fn_mfx_active = false;
+    g_hh_ui.dsp.brake_active = false;
+    g_hh_ui.dsp.djfx_active = false;
+    g_hh_ui.dsp.drum_drop_active = false;
+    g_hh_ui.dsp.echo_throw_active = false;
+    sp1_hh_fx_set_live_mfx(&g_hh_fx,
+                           false,
+                           false,
+                           (sp1_hh_djfx_div_t)g_hh_ui.dsp.djfx_div,
+                           g_hh_ui.dsp.djfx_pitch,
+                           false);
+    g_last_dsp = g_hh_ui.dsp;
 }
 
 bool sp1_engine_is_running(void) {
@@ -200,11 +222,12 @@ void sp1_engine_render_block(uint64_t frame,
             block_flags |= (1U << triggers[i].track);
         }
     }
+    /* Bits 6 & 7 are reserved by app/main.cpp (run_ctrl_tick, run_led_tick). */
     if (g_hh_ui.fn_mfx_active)       { block_flags |= (1U << 4U); }
     if (g_hh_ui.dsp.brake_active)    { block_flags |= (1U << 5U); }
-    if (g_hh_ui.dsp.djfx_active)     { block_flags |= (1U << 6U); }
-    if (g_hh_ui.dsp.drum_drop_active){ block_flags |= (1U << 7U); }
-    if (g_hh_ui.dsp.echo_wet > 0.01f){ block_flags |= (1U << 8U); }
+    if (g_hh_ui.dsp.djfx_active)     { block_flags |= (1U << 8U); }
+    if (g_hh_ui.dsp.drum_drop_active){ block_flags |= (1U << 9U); }
+    if (g_hh_ui.dsp.echo_wet > 0.01f){ block_flags |= (1U << 10U); }
 
     const uint32_t vox_t0 = (read_cycles != NULL) ? read_cycles() : 0U;
     sp1_hh_voices_render_block(&g_hh_synth,

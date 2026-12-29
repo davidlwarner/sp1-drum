@@ -61,6 +61,27 @@ static const sp1_hh_chord_engine_t k_hh_kit_engine[SP1_HH_NUM_KITS] = {
     SP1_HH_ENGINE_WURLI
 };
 
+/* Flash-resident MIDI note [0..127] -> Hz LUT (512 B .rodata, 0 B SRAM).
+ * Eliminates runtime powf() calls inside the 48 kHz audio render loop. */
+static const float k_hh_midi_hz_lut[128] = {
+       8.17580f,    8.66196f,    9.17702f,    9.72272f,   10.30086f,   10.91338f,   11.56233f,   12.24986f,
+      12.97827f,   13.75000f,   14.56762f,   15.43385f,   16.35160f,   17.32391f,   18.35405f,   19.44544f,
+      20.60172f,   21.82676f,   23.12465f,   24.49971f,   25.95654f,   27.50000f,   29.13524f,   30.86771f,
+      32.70320f,   34.64783f,   36.70810f,   38.89087f,   41.20344f,   43.65353f,   46.24930f,   48.99943f,
+      51.91309f,   55.00000f,   58.27047f,   61.73541f,   65.40639f,   69.29566f,   73.41619f,   77.78175f,
+      82.40689f,   87.30706f,   92.49861f,   97.99886f,  103.82617f,  110.00000f,  116.54094f,  123.47083f,
+     130.81278f,  138.59132f,  146.83238f,  155.56349f,  164.81378f,  174.61412f,  184.99721f,  195.99772f,
+     207.65235f,  220.00000f,  233.08188f,  246.94165f,  261.62557f,  277.18263f,  293.66477f,  311.12698f,
+     329.62756f,  349.22823f,  369.99442f,  391.99544f,  415.30470f,  440.00000f,  466.16376f,  493.88330f,
+     523.25113f,  554.36526f,  587.32954f,  622.25397f,  659.25511f,  698.45646f,  739.98885f,  783.99087f,
+     830.60940f,  880.00000f,  932.32752f,  987.76660f, 1046.50226f, 1108.73052f, 1174.65907f, 1244.50793f,
+    1318.51023f, 1396.91293f, 1479.97769f, 1567.98174f, 1661.21879f, 1760.00000f, 1864.65505f, 1975.53321f,
+    2093.00452f, 2217.46105f, 2349.31814f, 2489.01587f, 2637.02046f, 2793.82585f, 2959.95538f, 3135.96349f,
+    3322.43758f, 3520.00000f, 3729.31009f, 3951.06641f, 4186.00904f, 4434.92210f, 4698.63629f, 4978.03174f,
+    5274.04091f, 5587.65170f, 5919.91076f, 6271.92698f, 6644.87516f, 7040.00000f, 7458.62018f, 7902.13282f,
+    8372.01809f, 8869.84419f, 9397.27257f, 9956.06348f,10548.08182f,11175.30341f,11839.82153f,12543.85395f
+};
+
 static inline float hh_v_clampf(float x, float lo, float hi) {
     if (x < lo) {
         return lo;
@@ -71,8 +92,20 @@ static inline float hh_v_clampf(float x, float lo, float hi) {
     return x;
 }
 
-static inline float hh_midi_to_hz(float midi_note) {
-    return 440.0f * powf(2.0f, (midi_note - 69.0f) * 0.083333333f);
+static inline float hh_midi_to_hz(int midi_note) {
+    if (midi_note < 0) {
+        midi_note = 0;
+    } else if (midi_note > 127) {
+        midi_note = 127;
+    }
+    return k_hh_midi_hz_lut[midi_note];
+}
+
+static inline void hh_svf_copy_coeffs(sp1_svf_t *dst, const sp1_svf_t *src) {
+    dst->a1 = src->a1;
+    dst->a2 = src->a2;
+    dst->a3 = src->a3;
+    dst->k = src->k;
 }
 
 static inline float hh_decay_coeff(float decay_ms) {
@@ -154,7 +187,18 @@ static void hh_update_chord_params(sp1_hh_synth_t *s) {
     c->attack_rate = (c->engine == SP1_HH_ENGINE_TAPE_BRASS) ? 0.0018f : 0.018f;
 
     sp1_svf_set_params(&c->svf_l, c->cutoff_hz, c->q);
-    sp1_svf_set_params(&c->svf_r, c->cutoff_hz, c->q);
+    hh_svf_copy_coeffs(&c->svf_r, &c->svf_l);
+}
+
+void sp1_hh_voices_get_kit_params(uint8_t kit_index,
+                                  float out_params[SP1_HH_NUM_TRACKS][SP1_HH_NUM_VOICE_PARAMS]) {
+    if (out_params == NULL) {
+        return;
+    }
+    if (kit_index >= SP1_HH_NUM_KITS) {
+        kit_index = 0U;
+    }
+    memcpy(out_params, k_hh_kit_params[kit_index], sizeof(k_hh_kit_params[0]));
 }
 
 void sp1_hh_voices_init(sp1_hh_synth_t *synth) {
@@ -186,11 +230,7 @@ void sp1_hh_voices_load_kit(sp1_hh_synth_t *synth, uint8_t kit_index) {
         kit_index = 0U;
     }
     synth->active_kit = kit_index;
-    for (uint8_t t = 0U; t < SP1_HH_NUM_TRACKS; ++t) {
-        for (uint8_t p = 0U; p < SP1_HH_NUM_VOICE_PARAMS; ++p) {
-            synth->voice_params[t][p] = k_hh_kit_params[kit_index][t][p];
-        }
-    }
+    sp1_hh_voices_get_kit_params(kit_index, synth->voice_params);
     synth->chord.engine = k_hh_kit_engine[kit_index];
     hh_update_kick_params(synth);
     hh_update_snare_params(synth);
@@ -324,14 +364,16 @@ void sp1_hh_voices_trigger_track(sp1_hh_synth_t *synth,
 
         /* Subtle human piano strum stagger: 0, ~5 ms, ~10 ms, ~15 ms scaled by accent */
         const uint16_t strum_step = accent ? 260U : 160U;
+        c->note_attacking = 0U;
         for (uint32_t n = 0U; n < SP1_HH_CHORD_NOTES; ++n) {
-            const float note_num = (float)root + (float)k_hh_voicings[v][n];
+            const int note_num = (int)root + (int)k_hh_voicings[v][n];
             const float hz = hh_midi_to_hz(note_num) * k_hh_chord_detune[n];
             c->inc[n] = sp1_hz_to_phase_inc(hz);
             c->strum_wait[n] = (uint16_t)(n * strum_step);
             if (n == 0U) {
                 c->note_env[n] = 0.05f;
                 c->tine_env[n] = 1.0f;
+                c->note_attacking |= 1U;
             } else {
                 c->note_env[n] = 0.0f;
                 c->tine_env[n] = 0.0f;
@@ -346,23 +388,27 @@ void sp1_hh_voices_trigger_track(sp1_hh_synth_t *synth,
         while (bass_midi > 55) {
             bass_midi -= 12;
         }
-        c->bass_inc = sp1_hz_to_phase_inc(hh_midi_to_hz((float)bass_midi));
+        c->bass_inc = sp1_hz_to_phase_inc(hh_midi_to_hz(bass_midi));
         c->bass_env = 1.0f;
         c->active = true;
     }
 }
 
-static inline float hh_process_strip_tone(sp1_hh_strip_t *st, float x) {
+static inline float hh_process_strip_tone_ch(const sp1_hh_strip_t *st, float *z, float x) {
     if (st->tone >= SP1_HH_TONE_DEADZONE_LOW && st->tone <= SP1_HH_TONE_DEADZONE_HIGH) {
         return x;
     }
-    const float v = (x - st->tone_z) * st->tone_g;
-    const float lp = v + st->tone_z;
-    st->tone_z = lp + v;
-    if (fabsf(st->tone_z) < SP1_DSP_DENORMAL_FLOOR) {
-        st->tone_z = 0.0f;
+    const float v = (x - *z) * st->tone_g;
+    const float lp = v + *z;
+    *z = lp + v;
+    if (fabsf(*z) < SP1_DSP_DENORMAL_FLOOR) {
+        *z = 0.0f;
     }
     return (st->tone < SP1_HH_TONE_DEADZONE_LOW) ? lp : (x - lp);
+}
+
+static inline float hh_process_strip_tone(sp1_hh_strip_t *st, float x) {
+    return hh_process_strip_tone_ch(st, &st->tone_z, x);
 }
 
 void sp1_hh_voices_render_block(sp1_hh_synth_t *synth,
@@ -476,7 +522,9 @@ void sp1_hh_voices_render_block(sp1_hh_synth_t *synth,
             sn->noise_env *= sn->noise_decay;
             sn->clap_env *= sn->noise_decay;
             sn->rim_env *= sn->rim_decay;
-            if (sn->noise_env < SP1_DSP_ENV_FLOOR &&
+            if (sn->clap_bursts == 0U &&
+                sn->clap_env < SP1_DSP_ENV_FLOOR &&
+                sn->noise_env < SP1_DSP_ENV_FLOOR &&
                 sn->body_env < SP1_DSP_ENV_FLOOR &&
                 sn->rim_env < SP1_DSP_ENV_FLOOR) {
                 sn->active = false;
@@ -517,12 +565,12 @@ void sp1_hh_voices_render_block(sp1_hh_synth_t *synth,
         float chord_l = 0.0f;
         float chord_r = 0.0f;
         if (c->active) {
-            /* Update stereo chord SVF every 16 samples to track filter envelope cheaply */
+            /* Update stereo chord SVF every 16 samples (compute once, copy L -> R) */
             if ((i & 15U) == 0U) {
                 const float mod_fc = hh_v_clampf(c->cutoff_hz + c->env_depth_hz * c->filt_env,
                                                  160.0f, 12000.0f);
                 sp1_svf_set_params(&c->svf_l, mod_fc, c->q);
-                sp1_svf_set_params(&c->svf_r, mod_fc, c->q);
+                hh_svf_copy_coeffs(&c->svf_r, &c->svf_l);
             }
 
             c->trem_phase += SP1_HH_TREM_INC;
@@ -535,11 +583,13 @@ void sp1_hh_voices_render_block(sp1_hh_synth_t *synth,
             bool any_note_alive = false;
 
             for (uint32_t n = 0U; n < SP1_HH_CHORD_NOTES; ++n) {
+                const uint8_t note_bit = (uint8_t)(1U << n);
                 if (c->strum_wait[n] > 0U) {
                     c->strum_wait[n]--;
                     if (c->strum_wait[n] == 0U) {
                         c->note_env[n] = 0.05f;
                         c->tine_env[n] = 1.0f;
+                        c->note_attacking |= note_bit;
                     }
                     any_note_alive = true;
                     continue;
@@ -568,11 +618,12 @@ void sp1_hh_voices_render_block(sp1_hh_synth_t *synth,
                     voice = sp1_soft_clip((d8 + d4 + d2) * 1.1f);
                 }
 
-                /* Fast smooth attack into exponential decay */
-                if (c->note_env[n] > 0.0f && c->note_env[n] < 0.99f && c->tine_env[n] > 0.55f) {
+                /* Explicit attack -> exponential decay phase transition */
+                if ((c->note_attacking & note_bit) != 0U) {
                     c->note_env[n] += c->attack_rate;
-                    if (c->note_env[n] > 1.0f) {
+                    if (c->note_env[n] >= 1.0f) {
                         c->note_env[n] = 1.0f;
+                        c->note_attacking &= (uint8_t)(~note_bit);
                     }
                 } else {
                     c->note_env[n] *= c->amp_decay;
@@ -666,12 +717,12 @@ void sp1_hh_voices_render_block(sp1_hh_synth_t *synth,
             sl += xl * st->echo_send;
             sr += xr * st->echo_send;
         }
-        /* Track 3: Dusty Lo-Fi Chords (stereo, routed to Echo Throw bus too!) */
+        /* Track 3: Dusty Lo-Fi Chords (stereo symmetric tone filter, routed to Throw bus) */
         {
             sp1_hh_strip_t *st = &synth->strip[SP1_HH_TRACK_CHORD];
             const float sc = 1.0f - duck * st->duck_depth * 0.65f;
-            const float xl = hh_process_strip_tone(st, chord_l) * st->level * sc * st->pan_l * 1.4142f;
-            const float xr = chord_r * st->level * sc * st->pan_r * 1.4142f;
+            const float xl = hh_process_strip_tone_ch(st, &st->tone_z, chord_l) * st->level * sc * st->pan_l * 1.4142f;
+            const float xr = hh_process_strip_tone_ch(st, &st->tone_z_r, chord_r) * st->level * sc * st->pan_r * 1.4142f;
             dl += xl;
             dr += xr;
             sl += xl * st->echo_send;

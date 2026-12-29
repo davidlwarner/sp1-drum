@@ -119,9 +119,58 @@ static void test_hiphop_seq_mpc_chord_chop_pads(void) {
     sp1_hal_shutdown();
 }
 
+static void test_hiphop_seq_external_midi_start_stop_and_step_clamp(void) {
+    const sp1_hal_host_config_t cfg = { NULL, NULL, false };
+    sp1_hal_host_configure(&cfg);
+    TEST_ASSERT_EQ_INT(0, sp1_hal_init());
+
+    static sp1_hh_seq_t seq;
+    sp1_hh_seq_init(&seq);
+
+    /* Shortening track length clamps current_step immediately */
+    seq.tracks[0].current_step = 13U;
+    sp1_hh_seq_set_track_steps(&seq, 0U, 8U);
+    TEST_ASSERT(seq.tracks[0].current_step < 8U);
+    sp1_hh_seq_set_track_steps(&seq, 0U, 16U);
+
+    /* External MIDI Start (0xFA) + ticks advances sequencer, then Stop (0xFC) clears pending & notes */
+    sp1_midi_msg_t start_msg = { .timestamp_us = 0U, .status = SP1_MIDI_STATUS_START, .data1 = 0U, .data2 = 0U, .length = 1U };
+    sp1_midi_msg_t tick_msg  = { .timestamp_us = 0U, .status = SP1_MIDI_STATUS_CLOCK, .data1 = 0U, .data2 = 0U, .length = 1U };
+    sp1_midi_msg_t stop_msg  = { .timestamp_us = 0U, .status = SP1_MIDI_STATUS_STOP,  .data1 = 0U, .data2 = 0U, .length = 1U };
+
+    sp1_hal_host_inject_rx_midi(&start_msg);
+    for (uint32_t i = 0U; i < 12U; ++i) {
+        sp1_hal_host_inject_rx_midi(&tick_msg);
+        sp1_seq_trigger_event_t evs[SP1_HH_SEQ_MAX_BLOCK_TRIGGERS];
+        (void)sp1_hh_seq_process_block(&seq, (uint64_t)i * 96U, 96U, evs, SP1_HH_SEQ_MAX_BLOCK_TRIGGERS);
+    }
+    TEST_ASSERT(seq.global_16th >= 1U);
+
+    /* Inject external Stop -> pending_q cleared and active MIDI notes flushed */
+    sp1_hal_host_inject_rx_midi(&stop_msg);
+    sp1_seq_trigger_event_t evs[SP1_HH_SEQ_MAX_BLOCK_TRIGGERS];
+    (void)sp1_hh_seq_process_block(&seq, 12ULL * 96U, 96U, evs, SP1_HH_SEQ_MAX_BLOCK_TRIGGERS);
+    TEST_ASSERT_EQ_U32(0U, seq.pending_count);
+    for (uint8_t t = 0U; t < SP1_HH_SEQ_NUM_TRACKS; ++t) {
+        TEST_ASSERT(!seq.midi_active[t].active);
+    }
+
+    /* Inject fresh external Start -> resets global_16th, active_chord_bar, and track steps to 0 */
+    sp1_hal_host_inject_rx_midi(&start_msg);
+    (void)sp1_hh_seq_process_block(&seq, 13ULL * 96U, 96U, evs, SP1_HH_SEQ_MAX_BLOCK_TRIGGERS);
+    TEST_ASSERT_EQ_U32(0U, seq.global_16th);
+    TEST_ASSERT_EQ_U32(0U, seq.active_chord_bar);
+    for (uint8_t t = 0U; t < SP1_HH_SEQ_NUM_TRACKS; ++t) {
+        TEST_ASSERT_EQ_U32(0U, seq.tracks[t].current_step);
+    }
+
+    sp1_hal_shutdown();
+}
+
 int main(void) {
     RUN_TEST(test_hiphop_seq_4bar_progression_and_kits);
     RUN_TEST(test_hiphop_seq_dilla_nudge_and_drum_drop);
     RUN_TEST(test_hiphop_seq_mpc_chord_chop_pads);
+    RUN_TEST(test_hiphop_seq_external_midi_start_stop_and_step_clamp);
     return sp1_test_summary();
 }

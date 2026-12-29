@@ -89,15 +89,8 @@ static void hh_ui_sync_kit_defaults(sp1_hh_ui_mapper_t *ui, uint8_t kit) {
     ui->dsp.chord_engine = kit_eng[kit];
     ui->dsp.root_bass_level = kit_rbass[kit];
 
-    /* Mirror voice defaults so UI sliders start consistent with sp1_hh_voices_load_kit */
-    sp1_hh_synth_t tmp;
-    sp1_hh_voices_init(&tmp);
-    sp1_hh_voices_load_kit(&tmp, kit);
-    for (uint8_t t = 0U; t < SP1_HH_NUM_TRACKS; ++t) {
-        for (uint8_t p = 0U; p < SP1_HH_NUM_VOICE_PARAMS; ++p) {
-            ui->dsp.voice_params[t][p] = tmp.voice_params[t][p];
-        }
-    }
+    /* Copy read-only Flash kit defaults directly with zero stack/libm overhead */
+    sp1_hh_voices_get_kit_params(kit, ui->dsp.voice_params);
 }
 
 void sp1_hh_ui_init(sp1_hh_ui_mapper_t *ui) {
@@ -351,6 +344,8 @@ void sp1_hh_ui_update_ex(sp1_hh_ui_mapper_t *ui,
         hh_ui_latch_faders(ui, snap);
         ui->prev_fn_mfx_active = ui->fn_mfx_active;
         if (!ui->fn_mfx_active) {
+            /* Mark any still-held track pads consumed so releasing Fn before T1-T4 never toggles mute */
+            ui->btn_consumed_mask |= (uint16_t)(down & SP1_BTN_TRACK_MASK);
             /* Release all momentary SP-404 Live MFX cleanly */
             ui->dsp.brake_active = false;
             ui->dsp.djfx_active = false;
@@ -369,6 +364,7 @@ void sp1_hh_ui_update_ex(sp1_hh_ui_mapper_t *ui,
 
     /* ── 4. SP-404 Live MFX Overlay Active ──────────────────────────────── */
     if (ui->fn_mfx_active) {
+        ui->btn_consumed_mask |= (uint16_t)(down & SP1_BTN_TRACK_MASK);
         ui->dsp.brake_active = ((down & SP1_BTN_BIT(SP1_BTN_TRACK_1)) != 0U);
         ui->dsp.djfx_active = ((down & SP1_BTN_BIT(SP1_BTN_TRACK_2)) != 0U) && !ui->dsp.brake_active;
         ui->dsp.drum_drop_active = ((down & SP1_BTN_BIT(SP1_BTN_TRACK_3)) != 0U);

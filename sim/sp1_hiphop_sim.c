@@ -69,6 +69,18 @@ int main(int argc, char **argv) {
         fprintf(stderr, "Invalid --kit %d (expected 0..3)\n", kit);
         return 1;
     }
+    if (prog != -1 && (prog < 0 || prog >= (int)SP1_HH_PROG_COUNT)) {
+        fprintf(stderr, "Invalid --prog %d (expected 0..%u)\n", prog, SP1_HH_PROG_COUNT - 1U);
+        return 1;
+    }
+    if (bpm_override >= 0.0 && (bpm_override < 60.0 || bpm_override > 140.0)) {
+        fprintf(stderr, "Invalid --bpm %.2f (expected 60..140)\n", bpm_override);
+        return 1;
+    }
+    if (swing_override >= 0.0 && (swing_override < 0.50 || swing_override > 0.70)) {
+        fprintf(stderr, "Invalid --swing %.2f (expected 0.50..0.70)\n", swing_override);
+        return 1;
+    }
     if (duration_ms == 0U || duration_ms > 120000U) {
         fprintf(stderr, "Invalid --duration-ms %u (expected 1..120000)\n", duration_ms);
         return 1;
@@ -92,13 +104,13 @@ int main(int argc, char **argv) {
     sp1_hh_seq_load_kit(&seq, (uint8_t)kit);
     sp1_hh_voices_load_kit(&synth, (uint8_t)kit);
 
-    if (prog >= 0 && prog < (int)SP1_HH_PROG_COUNT) {
+    if (prog >= 0) {
         sp1_hh_seq_set_progression(&seq, (sp1_hh_progression_t)prog);
     }
-    if (bpm_override >= 60.0 && bpm_override <= 140.0) {
+    if (bpm_override >= 0.0) {
         sp1_hh_seq_set_bpm_x100(&seq, (uint32_t)(bpm_override * 100.0 + 0.5));
     }
-    if (swing_override >= 0.50 && swing_override <= 0.70) {
+    if (swing_override >= 0.0) {
         sp1_hh_seq_set_swing(&seq, (float)swing_override);
     }
     sp1_hh_voices_set_bpm(&synth, (float)sp1_hh_seq_get_bpm_x100(&seq) * 0.01f);
@@ -129,10 +141,13 @@ int main(int argc, char **argv) {
         const uint32_t ms = (uint32_t)((frame * 1000ULL) / SP1_AUDIO_SAMPLE_RATE_HZ);
 
         if (demo_mfx) {
-            const bool brake = (ms >= 4200U && ms < 4900U);
-            const bool djfx  = (ms >= 6800U && ms < 7500U);
-            const bool drop  = (ms >= 2200U && ms < 3400U);
-            const bool thrw  = (ms >= 7500U && ms < 8200U);
+            /* Scale MFX showcase windows proportionally to duration_ms (22-34% Drop,
+             * 42-49% Vinyl Brake, 68-75% DJFX Looper, 75-82% Echo Throw). */
+            const uint32_t pct = (uint32_t)(((uint64_t)ms * 100ULL) / duration_ms);
+            const bool drop  = (pct >= 22U && pct < 34U);
+            const bool brake = (pct >= 42U && pct < 49U);
+            const bool djfx  = (pct >= 68U && pct < 75U);
+            const bool thrw  = (pct >= 75U && pct < 82U);
             sp1_hh_seq_set_drum_drop(&seq, drop);
             sp1_hh_fx_set_live_mfx(&fx, brake, djfx, SP1_HH_DJFX_DIV_1_16, 0.80f, thrw);
         }

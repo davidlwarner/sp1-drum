@@ -128,10 +128,88 @@ static void test_hiphop_snare_ghost_velocity_scaling(void) {
     TEST_ASSERT(p_accent > p_ghost * 2.2f);
 }
 
+static void test_hiphop_chord_attack_and_stereo_tone(void) {
+    /* 1. Rhodes must reach 1.0f cleanly and decay monotonically (no attack oscillation) */
+    static sp1_hh_synth_t s_rhodes;
+    sp1_hh_voices_init(&s_rhodes);
+    sp1_hh_voices_set_chord_config(&s_rhodes, SP1_HH_ENGINE_RHODES, 0.0f, 0.0f);
+    sp1_hh_voices_trigger_track(&s_rhodes, SP1_HH_TRACK_CHORD, 48U, SP1_HH_VOICING_MIN9, 1.0f, false);
+
+    float dl[1], dr[1];
+    bool peaked = false;
+    float prev_env = 0.0f;
+    for (uint32_t i = 0U; i < 600U; ++i) {
+        sp1_hh_voices_render_block(&s_rhodes, NULL, 0U, dl, dr, NULL, NULL, NULL, NULL, NULL, 1U);
+        const float env = s_rhodes.chord.note_env[0];
+        if (!peaked) {
+            if (env >= 0.9999f) {
+                peaked = true;
+            }
+        } else {
+            TEST_ASSERT(env <= prev_env + 1e-6f);
+        }
+        prev_env = env;
+    }
+    TEST_ASSERT(peaked);
+
+    /* 2. Tape Brass with shortest decay must still complete full attack to 1.0f */
+    static sp1_hh_synth_t s_brass;
+    sp1_hh_voices_init(&s_brass);
+    sp1_hh_voices_set_chord_config(&s_brass, SP1_HH_ENGINE_TAPE_BRASS, 0.0f, 0.0f);
+    sp1_hh_voices_set_voice_param(&s_brass, SP1_HH_TRACK_CHORD, 1U, 0.0f); /* shortest decay */
+    sp1_hh_voices_trigger_track(&s_brass, SP1_HH_TRACK_CHORD, 48U, SP1_HH_VOICING_MAJ9, 1.0f, false);
+    float brass_peak_env = 0.0f;
+    for (uint32_t i = 0U; i < 700U; ++i) {
+        sp1_hh_voices_render_block(&s_brass, NULL, 0U, dl, dr, NULL, NULL, NULL, NULL, NULL, 1U);
+        if (s_brass.chord.note_env[0] > brass_peak_env) {
+            brass_peak_env = s_brass.chord.note_env[0];
+        }
+    }
+    TEST_ASSERT(brass_peak_env >= 0.999f);
+
+    /* 3. Track 4 stereo Tone filter must filter Left and Right symmetrically */
+    static sp1_hh_synth_t s_tone;
+    sp1_hh_voices_init(&s_tone);
+    sp1_hh_voices_set_chord_config(&s_tone, SP1_HH_ENGINE_RHODES, 0.0f, 0.0f);
+    sp1_hh_voices_set_track_mix(&s_tone, SP1_HH_TRACK_CHORD, 0.9f, 0.50f, 0.0f, 0.15f, 0.0f);
+    sp1_hh_voices_trigger_track(&s_tone, SP1_HH_TRACK_CHORD, 48U, SP1_HH_VOICING_MIN7, 1.0f, false);
+
+    float bl[SP1_AUDIO_BLOCK_FRAMES], br[SP1_AUDIO_BLOCK_FRAMES];
+    float max_diff = 0.0f;
+    for (uint32_t b = 0U; b < 30U; ++b) {
+        sp1_hh_voices_render_block(&s_tone, NULL, 0U, bl, br, NULL, NULL, NULL, NULL, NULL,
+                                   SP1_AUDIO_BLOCK_FRAMES);
+        for (uint32_t i = 0U; i < SP1_AUDIO_BLOCK_FRAMES; ++i) {
+            const float diff = fabsf(bl[i] - br[i]);
+            if (diff > max_diff) { max_diff = diff; }
+        }
+    }
+    TEST_ASSERT(max_diff < 1e-4f);
+}
+
+static void test_hiphop_clap_multiburst_lifetime(void) {
+    static sp1_hh_synth_t s;
+    sp1_hh_voices_init(&s);
+    sp1_hh_voices_set_voice_param(&s, SP1_HH_TRACK_SNARE, 1U, 0.0f);  /* short decay */
+    sp1_hh_voices_set_voice_param(&s, SP1_HH_TRACK_SNARE, 3U, 0.50f); /* Clap Crunch */
+    sp1_hh_voices_trigger_track(&s, SP1_HH_TRACK_SNARE, 38U, 0U, 1.0f, true);
+
+    float bl[SP1_AUDIO_BLOCK_FRAMES], br[SP1_AUDIO_BLOCK_FRAMES];
+    /* 18 blocks = 36 ms > 3 * 11 ms clap bursts; voice must stay active through all 3 bursts */
+    for (uint32_t b = 0U; b < 18U; ++b) {
+        sp1_hh_voices_render_block(&s, NULL, 0U, bl, br, NULL, NULL, NULL, NULL, NULL,
+                                   SP1_AUDIO_BLOCK_FRAMES);
+        TEST_ASSERT(s.snare.active);
+    }
+    TEST_ASSERT_EQ_U32(0U, s.snare.clap_bursts);
+}
+
 int main(void) {
     RUN_TEST(test_hiphop_voices_sram_and_kits);
     RUN_TEST(test_hiphop_kick_808_morph_extends_sustain);
     RUN_TEST(test_hiphop_chord_engines_and_root_bass);
     RUN_TEST(test_hiphop_snare_ghost_velocity_scaling);
+    RUN_TEST(test_hiphop_chord_attack_and_stereo_tone);
+    RUN_TEST(test_hiphop_clap_multiburst_lifetime);
     return sp1_test_summary();
 }

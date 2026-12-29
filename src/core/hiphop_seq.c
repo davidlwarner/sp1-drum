@@ -233,6 +233,23 @@ void sp1_hh_seq_load_kit(sp1_hh_seq_t *seq, uint8_t kit_idx) {
     }
 }
 
+static void hh_seq_flush_midi_notes_off(sp1_hh_seq_t *seq, uint64_t sample_frame) {
+    const uint32_t ts_us = (sample_frame > 0U) ? sp1_clock_frame_to_us(sample_frame) : 0U;
+    for (uint8_t t = 0U; t < SP1_HH_SEQ_NUM_TRACKS; ++t) {
+        if (seq->midi_active[t].active) {
+            sp1_midi_msg_t off = {
+                .timestamp_us = ts_us,
+                .status = seq->midi_active[t].status_off,
+                .data1 = seq->midi_active[t].note,
+                .data2 = 0U,
+                .length = 3U
+            };
+            (void)sp1_hal_midi_send(&off);
+            seq->midi_active[t].active = false;
+        }
+    }
+}
+
 void sp1_hh_seq_start(sp1_hh_seq_t *seq) {
     if (seq == NULL) {
         return;
@@ -245,7 +262,6 @@ void sp1_hh_seq_start(sp1_hh_seq_t *seq) {
     seq->active_chord_bar = 0U;
     for (uint8_t t = 0U; t < SP1_HH_SEQ_NUM_TRACKS; ++t) {
         seq->tracks[t].current_step = 0U;
-        seq->tracks[t].tick_accum = 0U;
     }
     sp1_clock_start(&seq->clock);
 }
@@ -257,19 +273,7 @@ void sp1_hh_seq_stop(sp1_hh_seq_t *seq) {
     sp1_clock_stop(&seq->clock);
     seq->pending_count = 0U;
     seq->midi_clk_count = 0U;
-    for (uint8_t t = 0U; t < SP1_HH_SEQ_NUM_TRACKS; ++t) {
-        if (seq->midi_active[t].active) {
-            sp1_midi_msg_t off = {
-                .timestamp_us = 0U,
-                .status = seq->midi_active[t].status_off,
-                .data1 = seq->midi_active[t].note,
-                .data2 = 0U,
-                .length = 3U
-            };
-            (void)sp1_hal_midi_send(&off);
-            seq->midi_active[t].active = false;
-        }
-    }
+    hh_seq_flush_midi_notes_off(seq, 0U);
 }
 
 bool sp1_hh_seq_is_running(const sp1_hh_seq_t *seq) {
@@ -400,6 +404,7 @@ void sp1_hh_seq_set_track_steps(sp1_hh_seq_t *seq, uint8_t track, uint8_t steps)
     if (steps < 1U) { steps = 1U; }
     if (steps > 32U) { steps = 32U; }
     seq->tracks[track].steps = steps;
+    seq->tracks[track].current_step = (uint8_t)(seq->tracks[track].current_step % steps);
     hh_seq_rebuild_euclid(&seq->tracks[track]);
 }
 
@@ -577,20 +582,44 @@ uint32_t sp1_hh_seq_process_block(sp1_hh_seq_t *seq,
     for (uint32_t c = 0U; c < clk_n; ++c) {
         const sp1_clock_event_t *ce = &clk_events[c];
 
-        if (seq->clock.mode == SP1_CLOCK_MODE_INTERNAL) {
-            if (ce->type == SP1_CLOCK_EVT_START && seq->midi_clk_count < SP1_HH_SEQ_MIDI_CLK_CAP) {
-                seq->midi_clk_q[seq->midi_clk_count].sample_frame = ce->sample_frame + SP1_HH_SEQ_LOOKAHEAD_FRAMES;
+        if (ce->type == SP1_CLOCK_EVT_STOP) {
+            seq->pending_count = 0U;
+            seq->midi_clk_count = 0U;
+            hh_seq_flush_midi_notes_off(seq, block_start_frame);
+            continue;
+        }
+
+        if (ce->type == SP1_CLOCK_EVT_START) {
+            hh_seq_flush_midi_notes_off(seq, block_start_frame);
+            seq->pending_count = 0U;
+            seq->midi_clk_count = 0U;
+            seq->beat_tick_accum = 0U;
+            seq->last_beat_step = 0U;
+            seq->global_16th = 0U;
+            seq->active_chord_bar = 0U;
+            for (uint8_t t = 0U; t < SP1_HH_SEQ_NUM_TRACKS; ++t) {
+                seq->tracks[t].current_step = 0U;
+            }
+            if (seq->clock.mode == SP1_CLOCK_MODE_INTERNAL &&
+                seq->midi_clk_count < SP1_HH_SEQ_MIDI_CLK_CAP) {
+                seq->midi_clk_q[seq->midi_clk_count].sample_frame =
+                    ce->sample_frame + SP1_HH_SEQ_LOOKAHEAD_FRAMES;
                 seq->midi_clk_q[seq->midi_clk_count].status = 0xFAU;
                 seq->midi_clk_count++;
-            } else if (ce->type == SP1_CLOCK_EVT_TICK && seq->midi_clk_count < SP1_HH_SEQ_MIDI_CLK_CAP) {
-                seq->midi_clk_q[seq->midi_clk_count].sample_frame = ce->sample_frame + SP1_HH_SEQ_LOOKAHEAD_FRAMES;
-                seq->midi_clk_q[seq->midi_clk_count].status = 0xF8U;
-                seq->midi_clk_count++;
             }
+            continue;
         }
 
         if (ce->type != SP1_CLOCK_EVT_TICK) {
             continue;
+        }
+
+        if (seq->clock.mode == SP1_CLOCK_MODE_INTERNAL &&
+            seq->midi_clk_count < SP1_HH_SEQ_MIDI_CLK_CAP) {
+            seq->midi_clk_q[seq->midi_clk_count].sample_frame =
+                ce->sample_frame + SP1_HH_SEQ_LOOKAHEAD_FRAMES;
+            seq->midi_clk_q[seq->midi_clk_count].status = 0xF8U;
+            seq->midi_clk_count++;
         }
 
         if (seq->beat_tick_accum == 0U) {

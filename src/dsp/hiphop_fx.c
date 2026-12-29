@@ -63,9 +63,13 @@ static inline void hh_read_vinyl_interp(const int16_t *buf,
     *out_r = r0 + (r1 - r0) * frac;
 }
 
+static inline bool hh_fx_iso_in_bypass(float iso) {
+    return (iso >= SP1_HH_ISO_DEADZONE_LOW && iso <= SP1_HH_ISO_DEADZONE_HIGH);
+}
+
 static void hh_fx_update_isolator(sp1_hh_fx_t *fx) {
     const float iso = fx->isolator;
-    if (iso >= SP1_HH_ISO_DEADZONE_LOW && iso <= SP1_HH_ISO_DEADZONE_HIGH) {
+    if (hh_fx_iso_in_bypass(iso)) {
         fx->isolator_last = iso;
         return;
     }
@@ -84,7 +88,10 @@ static void hh_fx_update_isolator(sp1_hh_fx_t *fx) {
         q = 0.85f + norm * 1.15f;
     }
     sp1_svf_set_params(&fx->iso_svf_l, cutoff_hz, q);
-    sp1_svf_set_params(&fx->iso_svf_r, cutoff_hz, q);
+    fx->iso_svf_r.a1 = fx->iso_svf_l.a1;
+    fx->iso_svf_r.a2 = fx->iso_svf_l.a2;
+    fx->iso_svf_r.a3 = fx->iso_svf_l.a3;
+    fx->iso_svf_r.k = fx->iso_svf_l.k;
     fx->isolator_last = iso;
 }
 
@@ -149,10 +156,15 @@ void sp1_hh_fx_init(sp1_hh_fx_t *fx) {
     fx->rng_state = 0x51A7F3C9U;
 
     fx->isolator = 0.50f;
-    fx->isolator_last = -1.0f;
+    fx->isolator_last = 0.50f;
     sp1_svf_reset(&fx->iso_svf_l);
     sp1_svf_reset(&fx->iso_svf_r);
-    hh_fx_update_isolator(fx);
+    /* Populate valid non-zero SVF coefficients so the filter can never run zeroed */
+    sp1_svf_set_params(&fx->iso_svf_l, 16000.0f, 0.85f);
+    fx->iso_svf_r.a1 = fx->iso_svf_l.a1;
+    fx->iso_svf_r.a2 = fx->iso_svf_l.a2;
+    fx->iso_svf_r.a3 = fx->iso_svf_l.a3;
+    fx->iso_svf_r.k = fx->iso_svf_l.k;
     hh_fx_update_crusher(fx);
 }
 
@@ -199,7 +211,9 @@ void sp1_hh_fx_set_main_params(sp1_hh_fx_t *fx,
     fx->grit = hh_clampf(grit, 0.0f, 1.0f);
     fx->echo_wet = hh_clampf(echo_wet, 0.0f, 1.0f);
 
-    if (fabsf(fx->isolator - fx->isolator_last) > 0.002f) {
+    const bool was_bypass = hh_fx_iso_in_bypass(fx->isolator_last);
+    const bool now_bypass = hh_fx_iso_in_bypass(fx->isolator);
+    if (was_bypass != now_bypass || fabsf(fx->isolator - fx->isolator_last) > 0.002f) {
         hh_fx_update_isolator(fx);
     }
     hh_fx_update_crusher(fx);
@@ -369,6 +383,8 @@ void sp1_hh_fx_process_block(sp1_hh_fx_t *fx,
             /* 1-pole tape darkening LPF (~2.4 kHz @ 8 kHz clock) */
             fx->echo_lp_l += (tap_l - fx->echo_lp_l) * 0.58f;
             fx->echo_lp_r += (tap_r - fx->echo_lp_r) * 0.58f;
+            if (fabsf(fx->echo_lp_l) < SP1_DSP_DENORMAL_FLOOR) { fx->echo_lp_l = 0.0f; }
+            if (fabsf(fx->echo_lp_r) < SP1_DSP_DENORMAL_FLOOR) { fx->echo_lp_r = 0.0f; }
 
             const float fb = hh_clampf(echo_fb_base + fx->throw_env * 0.24f, 0.0f, 0.91f);
             /* Cross-coupled ping-pong write with tape soft clip */
@@ -502,17 +518,18 @@ void sp1_hh_fx_process_block(sp1_hh_fx_t *fx,
             float dl = 0.0f, dr = 0.0f;
             hh_read_vinyl_interp(fx->vinyl_buf, read_pos, &dl, &dr);
 
-            /* Smooth 32-frame (24 kHz) wraparound crossfade at loop end */
+            /* Smooth 32-frame (24 kHz) wraparound crossfade into pre-roll frames
+             * (djfx_loop_start - remain -> arrives seamlessly at djfx_loop_start + 0 on wrap) */
             const float xfade_24k = 32.0f;
             const float remain = len_f - fx->djfx_read_offset;
             if (remain < xfade_24k && len_f > (xfade_24k * 2.0f)) {
                 const float t = (xfade_24k - remain) * 0.03125f; /* 1 / 32 */
-                float sl_start = 0.0f, sr_start = 0.0f;
+                float sl_pre = 0.0f, sr_pre = 0.0f;
                 hh_read_vinyl_interp(fx->vinyl_buf,
-                                     (float)fx->djfx_loop_start + (xfade_24k - remain),
-                                     &sl_start, &sr_start);
-                dl = dl + (sl_start - dl) * t;
-                dr = dr + (sr_start - dr) * t;
+                                     (float)fx->djfx_loop_start - remain,
+                                     &sl_pre, &sr_pre);
+                dl = dl + (sl_pre - dl) * t;
+                dr = dr + (sr_pre - dr) * t;
             }
 
             fx->djfx_read_offset += 0.5f * fx->djfx_pitch;
@@ -559,6 +576,7 @@ void sp1_hh_fx_process_block(sp1_hh_fx_t *fx,
             const float n = sp1_xorshift32_noise(&fx->rng_state);
             /* Warm band-limited tape hiss */
             fx->hiss_lp_z += (n - fx->hiss_lp_z) * 0.22f;
+            if (fabsf(fx->hiss_lp_z) < SP1_DSP_DENORMAL_FLOOR) { fx->hiss_lp_z = 0.0f; }
             const float hiss = fx->hiss_lp_z * (crackle_amt * 0.016f);
 
             /* Sparse vinyl dust impulses (triggered when rng top bits hit threshold) */
@@ -568,6 +586,8 @@ void sp1_hh_fx_process_block(sp1_hh_fx_t *fx,
             }
             fx->crackle_lp_z += (pop - fx->crackle_lp_z) * 0.45f;
             fx->crackle_hp_z += (fx->crackle_lp_z - fx->crackle_hp_z) * 0.10f;
+            if (fabsf(fx->crackle_lp_z) < SP1_DSP_DENORMAL_FLOOR) { fx->crackle_lp_z = 0.0f; }
+            if (fabsf(fx->crackle_hp_z) < SP1_DSP_DENORMAL_FLOOR) { fx->crackle_hp_z = 0.0f; }
             const float crackle = (fx->crackle_lp_z - fx->crackle_hp_z) * crackle_amt * 0.40f;
 
             l += hiss + crackle;

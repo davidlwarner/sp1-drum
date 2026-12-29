@@ -29,7 +29,7 @@ export const GLOBAL_CONTROLS = [
   },
   {
     control: 'Hold Function (••) — Playing',
-    behavior: 'Live Performance Overlay (Dub Siren on takt-drum · Dub Moves on takt-dub)',
+    behavior: 'Live Performance Overlay (Dub Siren on takt-drum · Dub Moves on takt-dub · SP-404 MFX on takt-hiphop)',
     note: 'Shutdown timer is suppressed while playing. Press Play to stop before powering off.',
     buttons: ['FN'],
   },
@@ -80,7 +80,7 @@ export const FLASH_PREFLIGHT = [
   {
     tone: 'warn',
     title: 'One-Way Trip Off Stock TE Firmware',
-    body: 'The SP-1 factory bootloader is write-only, and there is currently no public way to restore the original Teenage Engineering Stem Player firmware once overwritten. You can, however, freely swap between takt-drum, takt-dub, Wakes, feldd, sp1-tape-looper, or any other custom firmware anytime via T1+T4.',
+    body: 'The SP-1 factory bootloader is write-only, and there is currently no public way to restore the original Teenage Engineering Stem Player firmware once overwritten. You can, however, freely swap between takt-drum, takt-dub, takt-hiphop, Wakes, feldd, sp1-tape-looper, or any other custom firmware anytime via T1+T4.',
   },
   {
     tone: 'info',
@@ -98,14 +98,14 @@ export const FLASH_STEPS = [
   {
     step: '01',
     title: 'Download your firmware binary',
-    body: 'Download either takt-drum.bin or takt-dub.bin (and optionally its .sha256 file) from the Downloads section above. Keep the file somewhere easy to find.',
+    body: 'Download takt-drum.bin, takt-dub.bin, or takt-hiphop.bin (and optionally its .sha256 file) from the Downloads section above. Keep the file somewhere easy to find.',
     tip: 'Want to verify file integrity before flashing? Expand the SHA-256 verification commands below.',
   },
   {
     step: '02',
     title: 'Power the SP-1 completely off',
     body: 'If your SP-1 is currently running takt (or another custom firmware), press Play to stop playback first, then hold Function (••) for 3 full seconds until all LEDs fade out into SYSTEM_OFF.',
-    tip: 'On takt, holding Function while playing fires the Dub Siren or Dub Moves instead of powering off—always stop playback first.',
+    tip: 'On takt, holding Function while playing fires the flavor’s Live Performance Overlay (Dub Siren, Dub Moves, or SP-404 MFX) instead of powering off—always stop playback first.',
   },
   {
     step: '03',

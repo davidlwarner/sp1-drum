@@ -1,6 +1,7 @@
 cmake_minimum_required(VERSION 3.20.0)
 
 # Firmware variant selection driven by flavors.json (e.g. -DSP1_APP=drum|dub|hiphop)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/flavors.json")
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/flavors.json" TAKT_FLAVORS_JSON)
 string(JSON TAKT_DEFAULT_APP GET "${TAKT_FLAVORS_JSON}" default)
 string(JSON TAKT_FLAVOR_COUNT LENGTH "${TAKT_FLAVORS_JSON}" flavors)
@@ -14,6 +15,7 @@ set(TAKT_USB_PRODUCT_NAME_STR "")
 set(VARIANT_CORE_SOURCES "")
 set(VARIANT_DSP_SOURCES "")
 
+if(TAKT_FLAVOR_COUNT GREATER 0)
 math(EXPR _takt_last_flavor "${TAKT_FLAVOR_COUNT} - 1")
 foreach(_idx RANGE 0 ${_takt_last_flavor})
     string(JSON _fid GET "${TAKT_FLAVORS_JSON}" flavors ${_idx} id)
@@ -42,6 +44,7 @@ foreach(_idx RANGE 0 ${_takt_last_flavor})
         endif()
     endif()
 endforeach()
+endif()
 
 set_property(CACHE SP1_APP PROPERTY STRINGS ${TAKT_FLAVOR_IDS})
 if(NOT TAKT_FLAVOR_FOUND)

@@ -137,7 +137,6 @@ jobs:
           python3 - <<'PY'
           import json
           import os
-          import re
           import sys
 
           with open("flavors.json", "r", encoding="utf-8") as f:

@@ -80,7 +80,7 @@ typedef struct {
     float echo_feedback;
     float brake_speed;
     uint8_t echo_div;           /* sp1_hh_echo_div_t [0..4] */
-    uint8_t djfx_div;           /* sp1_hh_djfx_div_t [0..2] */
+    uint8_t djfx_div;           /* sp1_hh_djfx_div_t (fixed 1/16 in SP-1 UI; API configurable) */
     float djfx_pitch;           /* [0.50f..1.0f] */
     bool brake_active;
     bool djfx_active;

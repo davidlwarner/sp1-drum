@@ -147,6 +147,7 @@ typedef struct {
     sp1_hh_chord_engine_t engine;
     sp1_hh_voicing_t voicing;
     uint8_t root_midi;
+    uint8_t note_attacking; /* 4-bit mask: bit n set while note n is in attack phase */
 
     sp1_svf_t svf_l;
     sp1_svf_t svf_r;
@@ -160,6 +161,7 @@ typedef struct {
     float echo_send;
     float tone;         /* [0..1], 0.45..0.55 bypass */
     float tone_z;
+    float tone_z_r;     /* Stereo right-channel 1-pole state for Track 4 chords */
     float tone_g;
     float duck_depth;   /* Kick side-chain pump depth per track */
 } sp1_hh_strip_t;
@@ -178,6 +180,8 @@ typedef struct {
 
 void sp1_hh_voices_init(sp1_hh_synth_t *synth);
 void sp1_hh_voices_load_kit(sp1_hh_synth_t *synth, uint8_t kit_index);
+void sp1_hh_voices_get_kit_params(uint8_t kit_index,
+                                  float out_params[SP1_HH_NUM_TRACKS][SP1_HH_NUM_VOICE_PARAMS]);
 void sp1_hh_voices_set_bpm(sp1_hh_synth_t *synth, float bpm);
 
 void sp1_hh_voices_set_voice_param(sp1_hh_synth_t *synth,
