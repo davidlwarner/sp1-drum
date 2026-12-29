@@ -185,10 +185,60 @@ static void test_hiphop_ui_fn_release_before_track_no_mute(void) {
     sp1_hal_shutdown();
 }
 
+static void test_hiphop_ui_stop_while_fn_held_clears_mfx(void) {
+    const sp1_hal_host_config_t cfg = { NULL, NULL, false };
+    sp1_hal_host_configure(&cfg);
+    TEST_ASSERT_EQ_INT(0, sp1_hal_init());
+
+    static sp1_hh_seq_t seq;
+    static sp1_hh_ui_mapper_t ui;
+    sp1_hh_seq_init(&seq);
+    sp1_hh_ui_init(&ui);
+
+    /* Start playback */
+    sp1_controls_snapshot_t s = make_snap(2040U, 2040U, 2040U, 2040U,
+                                          SP1_BTN_BIT(SP1_BTN_PLAY), SP1_BTN_BIT(SP1_BTN_PLAY), 0U);
+    sp1_hh_ui_update_ex(&ui, &seq, &s, 20U);
+
+    /* Hold Fn + T1 + T3 + FWD -> MFX overlay, brake, drum drop, and tempo bend active */
+    s = make_snap(2040U, 2040U, 2040U, 2040U,
+                  SP1_BTN_BIT(SP1_BTN_FN) | SP1_BTN_BIT(SP1_BTN_TRACK_1) |
+                  SP1_BTN_BIT(SP1_BTN_TRACK_3) | SP1_BTN_BIT(SP1_BTN_FWD),
+                  SP1_BTN_BIT(SP1_BTN_FN) | SP1_BTN_BIT(SP1_BTN_TRACK_1), 0U);
+    sp1_hh_ui_update_ex(&ui, &seq, &s, 20U);
+    TEST_ASSERT(ui.fn_mfx_active);
+    TEST_ASSERT(ui.dsp.brake_active);
+    TEST_ASSERT(ui.dsp.drum_drop_active);
+    TEST_ASSERT_EQ_INT(1, sp1_clock_get_tempo_bend(&seq.clock));
+
+    /* Press Play to stop while Fn + T1 + T3 + FWD are still held */
+    s = make_snap(2040U, 2040U, 2040U, 2040U,
+                  SP1_BTN_BIT(SP1_BTN_FN) | SP1_BTN_BIT(SP1_BTN_PLAY) |
+                  SP1_BTN_BIT(SP1_BTN_TRACK_1) | SP1_BTN_BIT(SP1_BTN_TRACK_3) |
+                  SP1_BTN_BIT(SP1_BTN_FWD),
+                  SP1_BTN_BIT(SP1_BTN_PLAY), 0U);
+    sp1_hh_ui_update_ex(&ui, &seq, &s, 20U);
+    TEST_ASSERT(!sp1_hh_seq_is_running(&seq));
+    TEST_ASSERT(!ui.fn_mfx_active);
+    TEST_ASSERT(!ui.dsp.brake_active);
+    TEST_ASSERT(!ui.dsp.drum_drop_active);
+    TEST_ASSERT(!seq.drum_drop_active);
+    TEST_ASSERT_EQ_INT(0, sp1_clock_get_tempo_bend(&seq.clock));
+
+    /* Releasing Fn + pads afterward must not mute Track 1 */
+    s = make_snap(2040U, 2040U, 2040U, 2040U, 0U, 0U,
+                  SP1_BTN_BIT(SP1_BTN_FN) | SP1_BTN_BIT(SP1_BTN_TRACK_1) | SP1_BTN_BIT(SP1_BTN_TRACK_3));
+    sp1_hh_ui_update_ex(&ui, &seq, &s, 20U);
+    TEST_ASSERT(!seq.tracks[SP1_HH_TRACK_KICK].muted);
+
+    sp1_hal_shutdown();
+}
+
 int main(void) {
     RUN_TEST(test_hiphop_ui_mode_cycle_and_anti_clobber);
     RUN_TEST(test_hiphop_ui_sp404_live_mfx_overlay);
     RUN_TEST(test_hiphop_ui_mode2_chop_pads_and_leds);
     RUN_TEST(test_hiphop_ui_fn_release_before_track_no_mute);
+    RUN_TEST(test_hiphop_ui_stop_while_fn_held_clears_mfx);
     return sp1_test_summary();
 }

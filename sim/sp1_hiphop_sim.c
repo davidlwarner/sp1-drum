@@ -29,9 +29,12 @@ int main(int argc, char **argv) {
     const char *wav_path = "sp1_hiphop_showcase.wav";
     const char *midi_csv_path = NULL;
     int kit = 1; /* Default showcase: Dilla Donuts */
-    int prog = -1;
-    double bpm_override = -1.0;
-    double swing_override = -1.0;
+    int prog = 0;
+    bool has_prog = false;
+    double bpm_override = 0.0;
+    bool has_bpm = false;
+    double swing_override = 0.0;
+    bool has_swing = false;
     uint32_t duration_ms = 10000U;
     bool demo_mfx = false;
     bool quiet = false;
@@ -48,10 +51,13 @@ int main(int argc, char **argv) {
             kit = atoi(argv[++i]);
         } else if (strcmp(argv[i], "--prog") == 0 && (i + 1) < argc) {
             prog = atoi(argv[++i]);
+            has_prog = true;
         } else if (strcmp(argv[i], "--bpm") == 0 && (i + 1) < argc) {
             bpm_override = strtod(argv[++i], NULL);
+            has_bpm = true;
         } else if (strcmp(argv[i], "--swing") == 0 && (i + 1) < argc) {
             swing_override = strtod(argv[++i], NULL);
+            has_swing = true;
         } else if (strcmp(argv[i], "--duration-ms") == 0 && (i + 1) < argc) {
             duration_ms = (uint32_t)strtoul(argv[++i], NULL, 10);
         } else if (strcmp(argv[i], "--demo-mfx") == 0) {
@@ -69,15 +75,15 @@ int main(int argc, char **argv) {
         fprintf(stderr, "Invalid --kit %d (expected 0..3)\n", kit);
         return 1;
     }
-    if (prog != -1 && (prog < 0 || prog >= (int)SP1_HH_PROG_COUNT)) {
+    if (has_prog && (prog < 0 || prog >= (int)SP1_HH_PROG_COUNT)) {
         fprintf(stderr, "Invalid --prog %d (expected 0..%u)\n", prog, SP1_HH_PROG_COUNT - 1U);
         return 1;
     }
-    if (bpm_override >= 0.0 && (bpm_override < 60.0 || bpm_override > 140.0)) {
+    if (has_bpm && (bpm_override < 60.0 || bpm_override > 140.0)) {
         fprintf(stderr, "Invalid --bpm %.2f (expected 60..140)\n", bpm_override);
         return 1;
     }
-    if (swing_override >= 0.0 && (swing_override < 0.50 || swing_override > 0.70)) {
+    if (has_swing && (swing_override < 0.50 || swing_override > 0.70)) {
         fprintf(stderr, "Invalid --swing %.2f (expected 0.50..0.70)\n", swing_override);
         return 1;
     }
@@ -104,13 +110,13 @@ int main(int argc, char **argv) {
     sp1_hh_seq_load_kit(&seq, (uint8_t)kit);
     sp1_hh_voices_load_kit(&synth, (uint8_t)kit);
 
-    if (prog >= 0) {
+    if (has_prog) {
         sp1_hh_seq_set_progression(&seq, (sp1_hh_progression_t)prog);
     }
-    if (bpm_override >= 0.0) {
+    if (has_bpm) {
         sp1_hh_seq_set_bpm_x100(&seq, (uint32_t)(bpm_override * 100.0 + 0.5));
     }
-    if (swing_override >= 0.0) {
+    if (has_swing) {
         sp1_hh_seq_set_swing(&seq, (float)swing_override);
     }
     sp1_hh_voices_set_bpm(&synth, (float)sp1_hh_seq_get_bpm_x100(&seq) * 0.01f);

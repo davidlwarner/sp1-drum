@@ -73,7 +73,6 @@ static void hh_ui_sync_kit_defaults(sp1_hh_ui_mapper_t *ui, uint8_t kit) {
     static const uint8_t kit_eng[SP1_HH_NUM_KITS]   = {
         SP1_HH_ENGINE_RHODES, SP1_HH_ENGINE_RHODES, SP1_HH_ENGINE_TAPE_BRASS, SP1_HH_ENGINE_WURLI
     };
-    static const float kit_rbass[SP1_HH_NUM_KITS]   = { 0.45f, 0.55f, 0.60f, 0.22f };
 
     if (kit >= SP1_HH_NUM_KITS) {
         kit = 0U;
@@ -87,10 +86,10 @@ static void hh_ui_sync_kit_defaults(sp1_hh_ui_mapper_t *ui, uint8_t kit) {
     ui->dsp.wow_flutter = kit_wow[kit];
     ui->dsp.crackle_level = kit_crackle[kit];
     ui->dsp.chord_engine = kit_eng[kit];
-    ui->dsp.root_bass_level = kit_rbass[kit];
 
     /* Copy read-only Flash kit defaults directly with zero stack/libm overhead */
     sp1_hh_voices_get_kit_params(kit, ui->dsp.voice_params);
+    ui->dsp.root_bass_level = ui->dsp.voice_params[SP1_HH_TRACK_CHORD][2];
 }
 
 void sp1_hh_ui_init(sp1_hh_ui_mapper_t *ui) {
@@ -330,11 +329,15 @@ void sp1_hh_ui_update_ex(sp1_hh_ui_mapper_t *ui,
 
     if (fn_down) {
         ui->fn_held_ms += dt_ms;
-        const bool any_chord_btn =
-            ((down & (SP1_BTN_TRACK_MASK | SP1_BTN_BIT(SP1_BTN_RWD) | SP1_BTN_BIT(SP1_BTN_FWD))) != 0U);
-        if (seq_running && (ui->fn_held_ms >= SP1_HH_UI_FN_HOLD_MS || any_chord_btn)) {
-            ui->fn_mfx_active = true;
-            ui->fn_action_used = true;
+        if (!seq_running) {
+            ui->fn_mfx_active = false;
+        } else {
+            const bool any_chord_btn =
+                ((down & (SP1_BTN_TRACK_MASK | SP1_BTN_BIT(SP1_BTN_RWD) | SP1_BTN_BIT(SP1_BTN_FWD))) != 0U);
+            if (ui->fn_held_ms >= SP1_HH_UI_FN_HOLD_MS || any_chord_btn) {
+                ui->fn_mfx_active = true;
+                ui->fn_action_used = true;
+            }
         }
     } else {
         ui->fn_mfx_active = false;

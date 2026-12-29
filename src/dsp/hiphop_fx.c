@@ -70,6 +70,8 @@ static inline bool hh_fx_iso_in_bypass(float iso) {
 static void hh_fx_update_isolator(sp1_hh_fx_t *fx) {
     const float iso = fx->isolator;
     if (hh_fx_iso_in_bypass(iso)) {
+        sp1_svf_reset(&fx->iso_svf_l);
+        sp1_svf_reset(&fx->iso_svf_r);
         fx->isolator_last = iso;
         return;
     }
