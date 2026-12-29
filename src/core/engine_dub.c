@@ -29,7 +29,7 @@ static float g_dub_throw_r[SP1_AUDIO_BLOCK_FRAMES];
 static float g_dub_duck_env[SP1_AUDIO_BLOCK_FRAMES];
 
 const char *sp1_engine_name(void) {
-    return "sp1-dub";
+    return "takt-dub";
 }
 
 void sp1_engine_init(void) {

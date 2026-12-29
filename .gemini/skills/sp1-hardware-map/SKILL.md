@@ -105,7 +105,7 @@ All 8 LEDs use `PWM_USEC(1024)` period (`~976.6 Hz`). Clear all LEDs before `sys
 - **Stock `sp1-midi` Composite Device:**
   - `VID:PID = 0x1209:0x0001` (IAD Misc `0xEF / 0x02 / 0x01`).
   - **USB MIDI (`usb_midi`):** `CONFIG_USBD_MIDI2_CLASS=y`, `CONFIG_MIDI2_UMP_STREAM_RESPONDER=y`, protocol `midi1-up-to-128b` (group 0). RX packets arrive via `usbd_midi_ops.rx_packet_cb`; TX uses `usbd_midi_send(midi_dev, ump)`.
-  - **CDC ACM Console (`cdc_acm_uart0`):** Zephyr shell (`stem> `) + log backend (`CONFIG_SHELL_BACKEND_SERIAL=y`).
+  - **CDC ACM Console (`cdc_acm_uart0`):** Zephyr shell (`takt> `) + log backend (`CONFIG_SHELL_BACKEND_SERIAL=y`).
 - **Low-Latency USB Audio / MIDI Fast-Path Reference:**
   - Stock Zephyr USBD thread dispatch costs ~110 µs per USB-MIDI message on nRF52840.
   - `reference/Wakes/zephyr-patches/udc_nrf-fast-paths.patch` and `reference/Wakes/firmware/src/sp1_uac.c` + `reference/sp1-tape-looper/patches/zephyr-uac2.patch` document interrupt-level bulk OUT (`CONFIG_UDC_NRF_OUT_FAST`) and ISO IN UAC2 (`CONFIG_UDC_NRF_ISO_IN_FAST`) patterns if USB-C Audio output is added later.

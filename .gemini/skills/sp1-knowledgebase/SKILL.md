@@ -5,7 +5,7 @@ description: This skill should be used when the user asks about the Teenage Engi
 
 # SP-1 Stem Player Reference Library
 
-> **Local `sp1-drum` Integration Note:** This is a trimmed companion copy of [`dot-Justin/SP-1-knowledgebase-skill`](https://github.com/dot-Justin/SP-1-knowledgebase-skill) (bundled `assets/` archives omitted to keep the repository lightweight). For `sp1-drum`-specific Zephyr Devicetree mappings, SAADC/I2S0/WDT rules, and flashing procedures, consult [`sp1-hardware-map`](../sp1-hardware-map/SKILL.md) first, and use this library for deeper community reverse-engineering context, accuracy guardrails, and subsystem details.
+> **Local `takt` Integration Note:** This is a trimmed companion copy of [`dot-Justin/SP-1-knowledgebase-skill`](https://github.com/dot-Justin/SP-1-knowledgebase-skill) (bundled `assets/` archives omitted to keep the repository lightweight). For `takt`-specific Zephyr Devicetree mappings, SAADC/I2S0/WDT rules, and flashing procedures, consult [`sp1-hardware-map`](../sp1-hardware-map/SKILL.md) first, and use this library for deeper community reverse-engineering context, accuracy guardrails, and subsystem details.
 
 This skill provides curated reference material about the **Teenage Engineering SP-1 stem player** — an unreleased Kanye West / TE prototype based on the nRF52840 SoC. The community has reverse-engineered it over 3+ years (2024-04 to 2026-05+). This skill synthesizes that work into accurate, cited reference files so Claude can answer technical questions without making things up.
 

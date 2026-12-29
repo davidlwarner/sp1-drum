@@ -1,9 +1,9 @@
-# `sp1-drum` — SP-1 Standalone 4-Track Euclidean Drum Machine & C11 DSP Synth
+# `takt` — SP-1 Standalone 4-Track Euclidean Drum Machine & C11 DSP Synth
 
 > [!WARNING]
 > **Work in Progress — Does Not Work Yet:** This project is an active work in progress and is **not** functional yet. Expect broken builds, incomplete features, and non-working hardware behavior.
 
-`sp1-drum` is an open-source standalone firmware that transforms the **Teenage Engineering Stem Player (SP-1)** (Nordic nRF52840 @ 64 MHz ARM Cortex-M4F, 1 MB Flash, 256 KB SRAM) into a **4-mode Bjorklund Euclidean drum machine**, **4-voice C11 real-time drum synthesizer with 4 curated kits**, **live Jamaican Dub Siren**, **24 PPQN USB-C MIDI clock master/follower**, and **tape-gliding stereo performance FX unit** running at 48 kHz.
+`takt` is an open-source standalone firmware that transforms the **Teenage Engineering Stem Player (SP-1)** (Nordic nRF52840 @ 64 MHz ARM Cortex-M4F, 1 MB Flash, 256 KB SRAM) into a **4-mode Bjorklund Euclidean drum machine**, **4-voice C11 real-time drum synthesizer with 4 curated kits**, **live Jamaican Dub Siren**, **24 PPQN USB-C MIDI clock master/follower**, and **tape-gliding stereo performance FX unit** running at 48 kHz.
 
 > **Full Musician's Guide & MIDI Chart:** See [`docs/USER_MANUAL.md`](docs/USER_MANUAL.md) for the complete 4-Mode gesture guide, Dual 4-LED meter reference, and hardware troubleshooting, and [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the real-time system architecture.
 
@@ -49,12 +49,12 @@
 
 ## Web Serial Flashing & `T1+T4` Bootloader Recovery Guide
 
-The SP-1 includes a factory hardware bootloader in protected flash (`0x00000..0x1FFFF`). `sp1-drum` always links into `slot0_partition` at **`0x00020000`** (`CONFIG_USE_DT_CODE_PARTITION=y`), so the factory bootloader is never touched:
+The SP-1 includes a factory hardware bootloader in protected flash (`0x00000..0x1FFFF`). `takt` always links into `slot0_partition` at **`0x00020000`** (`CONFIG_USE_DT_CODE_PARTITION=y`), so the factory bootloader is never touched:
 
 1. **Power off your SP-1:** Stop playback (`Play`), then hold **`Function (••)`** for 3 seconds until the LEDs fade out into `SYSTEM_OFF`.
 2. **Enter `T1+T4` Bootloader Mode:** Hold **`Track 1 (T1)` + `Track 4 (T4)`** while plugging in USB-C until all 4 corner Track LEDs illuminate solid.
-3. **Download `zephyr.bin`:** Grab `zephyr.bin` from [**GitHub Releases**](https://github.com/davidlwarner/sp1-drum/releases) or download the `sp1-drum-firmware` artifact from the latest passing [**GitHub Actions CI**](https://github.com/davidlwarner/sp1-drum/actions/workflows/ci.yml) run.
-4. **Flash via Web Serial:** Open [`https://solderless.engineering`](https://solderless.engineering) in Chrome or Edge, connect over Web Serial, and flash `zephyr.bin`.
+3. **Download firmware (`takt-drum.bin` or `takt-dub.bin`):** Grab the variant binary from [**GitHub Releases**](https://github.com/davidlwarner/takt/releases) or download the `takt-drum-firmware` / `takt-dub-firmware` artifact from the latest passing [**GitHub Actions CI**](https://github.com/davidlwarner/takt/actions/workflows/ci.yml) run.
+4. **Flash via Web Serial:** Open [`https://solderless.engineering`](https://solderless.engineering) in Chrome or Edge, connect over Web Serial, and flash `takt-drum.bin` (or `takt-dub.bin`).
 
 ---
 

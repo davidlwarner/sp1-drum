@@ -9,7 +9,7 @@
 #include <math.h>
 #include <string.h>
 
-/* Verify total sp1-dub static SRAM stays well inside the 128 KB CI gate
+/* Verify total takt-dub static SRAM stays well inside the 128 KB CI gate
  * (Zephyr + BSP + HAL uses ~62.4 KB, leaving ~65.6 KB for core + DSP + buffers). */
 static void test_dub_static_sram_gate(void) {
     const size_t core_sram = sizeof(sp1_dub_seq_t) + sizeof(sp1_dub_ui_mapper_t);
@@ -22,7 +22,7 @@ static void test_dub_static_sram_gate(void) {
 
     printf("  [SRAM] dub_core=%zu B, dub_synth=%zu B, dub_delay=%zu B, block_bufs=%zu B => dub=%zu B\n",
            core_sram, synth_sram, delay_sram, block_buf_sram, total_dub_sram);
-    printf("  [SRAM] estimated total sp1-dub firmware SRAM = %zu / 131072 B (%.1f%%)\n",
+    printf("  [SRAM] estimated total takt-dub firmware SRAM = %zu / 131072 B (%.1f%%)\n",
            est_total_firmware_sram,
            (double)est_total_firmware_sram * 100.0 / 131072.0);
 

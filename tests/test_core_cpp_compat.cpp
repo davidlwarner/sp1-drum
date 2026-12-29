@@ -48,7 +48,7 @@ int main() {
     sp1_hal_leds_set_frame(&leds);
     sp1_seq_stop(&seq);
 
-    /* Also verify sp1-dub core headers compile and run cleanly from C++17 */
+    /* Also verify takt-dub core headers compile and run cleanly from C++17 */
     sp1_dub_seq_t dub_seq{};
     sp1_dub_ui_mapper_t dub_ui{};
     sp1_dub_seq_init(&dub_seq);

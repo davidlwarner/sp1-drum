@@ -1,6 +1,6 @@
-# SP-1 Euclidean Drum Machine — Musician's User Manual & Hardware Guide
+# `takt-drum` — SP-1 Euclidean Drum Machine User Manual & Hardware Guide
 
-`sp1-drum` transforms the **Teenage Engineering Stem Player (SP-1)** into a standalone 4-track Bjorklund Euclidean drum machine, 4-voice C11 drum synthesizer with 4 curated kits, live Jamaican Dub Siren, and stereo tape-gliding performance effects processor running at 48 kHz on the Nordic nRF52840 (64 MHz ARM Cortex-M4F).
+`takt` transforms the **Teenage Engineering Stem Player (SP-1)** into a standalone 4-track Bjorklund Euclidean drum machine, 4-voice C11 drum synthesizer with 4 curated kits, live Jamaican Dub Siren, and stereo tape-gliding performance effects processor running at 48 kHz on the Nordic nRF52840 (64 MHz ARM Cortex-M4F).
 
 ---
 
@@ -29,7 +29,7 @@ The SP-1 has **no screen**. Every musical gesture is organized around **5 dedica
   - **Hold While Stopped (`3.0 s`):** Graceful hardware power-off into nRF52840 `SYSTEM_OFF` (`1.5 s` pocket-safe hold wakes on battery).
 
 ### Anti-Clobber Fader Latching (`16-LSB` Pickup)
-Whenever you switch modes via `Function`, press or release `T1–T4` in Modes 1–3 & 5, load a kit preset, or release the Dub Siren, `sp1-drum` latches all 4 faders (`SP1_UI_FADER_ENGAGE_DELTA = 16` raw counts). Parked sliders never overwrite parameters on the new layer until you deliberately move them. *(Exception: in **Mode 4 Performance**, holding `T1–T4` for momentary stutters keeps `F1–F4` live so you can sweep the DJ Filter and Tape Delay simultaneously over ratchets.)*
+Whenever you switch modes via `Function`, press or release `T1–T4` in Modes 1–3 & 5, load a kit preset, or release the Dub Siren, `takt` latches all 4 faders (`SP1_UI_FADER_ENGAGE_DELTA = 16` raw counts). Parked sliders never overwrite parameters on the new layer until you deliberately move them. *(Exception: in **Mode 4 Performance**, holding `T1–T4` for momentary stutters keeps `F1–F4` live so you can sweep the DJ Filter and Tape Delay simultaneously over ratchets.)*
 
 ---
 
@@ -146,7 +146,7 @@ Whenever you move a slider (`600 ms` hold-off) or tap `RWD / FWD` (`900 ms` hold
 
 ## 5. USB-C MIDI Implementation Chart
 
-The SP-1 enumerates as a class-compliant USB-C Full-Speed Composite Device (`VID:PID = 0x1209:0x0001`, `"Teenage Engineering SP-1 MIDI Controller"` + CDC ACM debug console).
+The SP-1 enumerates as a class-compliant USB-C Full-Speed Composite Device (`VID:PID = 0x1209:0x0001`, `"Teenage Engineering Takt Drum"` + CDC ACM debug console).
 
 - **24 PPQN Clock Master & Automatic External Follower:** Emits `0xF8` Timing Clock, `0xFA` Start, and `0xFC` Stop in Internal mode; automatically locks to incoming USB-C `0xFA`/`0xFB`/`0xF8` clock with IIR jitter smoothing and seamless `500 ms` failover back to internal master clock.
 - **Outbound General MIDI Drum Notes (`0x90` / `0x80`, Channel 1):** `Track 1 = 36 (C1 Kick)`, `Track 2 = 38 (D1 Snare)`, `Track 3 = 42 (F#1 Hat)` (`96` normal / `120` accent / `110` live pad audition, `<= 50 ms` gate).
@@ -159,4 +159,4 @@ The SP-1 enumerates as a class-compliant USB-C Full-Speed Composite Device (`VID
 
 - **Battery Power-On (`1.5 s`) & Stopped Power-Off (`3.0 s`):** Waking from `SYSTEM_OFF` on battery requires holding `Function (••)` for `1,500 ms` (`Side LEDs 1..4` fill progressively). To power off cleanly (`< 5 µA` `SYSTEM_OFF`), **press `Play` to stop playback first**, then hold `Function (••)` for **3 seconds** (holding `Function` while playing triggers the Dub Siren instead of powering off!).
 - **`AIN0` Resistor Ladder Safety:** `Play` shares `AIN0` (`P0.02`) with `T1..T4` (`1587–1592 mV` masks individual track buttons), so `Play` is strictly standalone Transport Start/Stop and never participates in button or fader chords.
-- **`T1+T4` USB-C Bootloader Recovery:** Power off, hold **`T1 + T4`** while plugging in USB-C (all 4 Track LEDs light solid), download `zephyr.bin` from [**GitHub Releases**](https://github.com/davidlwarner/sp1-drum/releases) or the latest `sp1-drum-firmware` CI artifact on [**GitHub Actions**](https://github.com/davidlwarner/sp1-drum/actions/workflows/ci.yml), and flash via Web Serial at [`https://solderless.engineering`](https://solderless.engineering).
+- **`T1+T4` USB-C Bootloader Recovery:** Power off, hold **`T1 + T4`** while plugging in USB-C (all 4 Track LEDs light solid), download `takt-drum.bin` from [**GitHub Releases**](https://github.com/davidlwarner/takt/releases) or the latest `takt-drum-firmware` CI artifact on [**GitHub Actions**](https://github.com/davidlwarner/takt/actions/workflows/ci.yml), and flash via Web Serial at [`https://solderless.engineering`](https://solderless.engineering).

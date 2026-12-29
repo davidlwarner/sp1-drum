@@ -1,4 +1,4 @@
-mainmenu "Stem Player"
+mainmenu "Takt"
 
 source "Kconfig.zephyr"
 

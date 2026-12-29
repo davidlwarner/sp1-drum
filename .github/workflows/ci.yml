@@ -133,7 +133,7 @@ jobs:
           PY
 
   arm-firmware:
-    name: ARM Firmware (sp1-${{ matrix.app }}) & Anti-Brick Gate
+    name: ARM Firmware (takt-${{ matrix.app }}) & Anti-Brick Gate
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -221,7 +221,7 @@ jobs:
           echo "ZEPHYR_BASE=${ZEPHYR_WS}/zephyr" >> "${GITHUB_ENV}"
           echo "${ZEPHYR_VENV}/bin" >> "${GITHUB_PATH}"
 
-      - name: Build stem_player firmware (sp1-${{ matrix.app }}) and enforce zero project warnings
+      - name: Build stem_player firmware (takt-${{ matrix.app }}) and enforce zero project warnings
         run: |
           set -euo pipefail
           BUILD_DIR="build-${SP1_APP}"
@@ -232,11 +232,11 @@ jobs:
 
           sed -r 's/\x1B\[[0-9;]*[a-zA-Z]//g' "${LOG_FILE}" > "${CLEAN_LOG}"
           if grep -En "(^| )(${GITHUB_WORKSPACE}/|(\./)?(app|src|drivers|subsys|include|boards)/)[^:]+:[0-9]+(:[0-9]+)?: warning:" "${CLEAN_LOG}"; then
-            echo "::error::Project compiler warnings detected during ARM firmware build (sp1-${SP1_APP})."
+            echo "::error::Project compiler warnings detected during ARM firmware build (takt-${SP1_APP})."
             exit 1
           fi
 
-      - name: Anti-Brick & Memory Safety Gate (sp1-${{ matrix.app }})
+      - name: Anti-Brick & Memory Safety Gate (takt-${{ matrix.app }})
         run: |
           python3 - <<'PY'
           import os
@@ -246,8 +246,8 @@ jobs:
           import sys
 
           APP = os.environ["SP1_APP"]
-          ELF = f"build-{APP}/zephyr/sp1-{APP}.elf"
-          BIN = f"build-{APP}/zephyr/sp1-{APP}.bin"
+          ELF = f"build-{APP}/zephyr/takt-{APP}.elf"
+          BIN = f"build-{APP}/zephyr/takt-{APP}.bin"
 
           SRAM_LIMIT = 131072        # 128 KB SRAM budget
           FLASH_LIMIT = 913408       # 892 KB slot0_partition (0x20000..0xFEFFF)
@@ -261,7 +261,7 @@ jobs:
 
           # 1. arm-zephyr-eabi-size: SRAM & Flash limits
           size_out = run(["arm-zephyr-eabi-size", ELF])
-          print(f"=== arm-zephyr-eabi-size (sp1-{APP}) ===")
+          print(f"=== arm-zephyr-eabi-size (takt-{APP}) ===")
           print(size_out.strip())
           lines = [ln.strip() for ln in size_out.strip().splitlines() if ln.strip()]
           if len(lines) < 2:
@@ -316,8 +316,8 @@ jobs:
           if flash_load_count == 0:
               sys.exit("FAIL: no flash-backed LOAD program headers found in ELF")
 
-          # 3. Vector table check on sp1-<app>.bin
-          print(f"\n=== Vector Table Check (sp1-{APP}.bin) ===")
+          # 3. Vector table check on takt-<app>.bin
+          print(f"\n=== Vector Table Check (takt-{APP}.bin) ===")
           if not os.path.isfile(BIN):
               sys.exit(f"FAIL: missing binary {BIN}")
           bin_size = os.path.getsize(BIN)
@@ -363,22 +363,22 @@ jobs:
 
           print("NVMC flash symbols: 0 (PASS)")
           print(f"Fatal fault handler: {fatal_handler_lines[0]} (PASS)")
-          print(f"\nALL ANTI-BRICK & MEMORY SAFETY GATES PASSED FOR sp1-{APP}.")
+          print(f"\nALL ANTI-BRICK & MEMORY SAFETY GATES PASSED FOR takt-{APP}.")
           PY
 
-      - name: Generate SHA-256 checksum (sp1-${{ matrix.app }}.bin)
+      - name: Generate SHA-256 checksum (takt-${{ matrix.app }}.bin)
         run: |
           set -euo pipefail
-          BIN_NAME="sp1-${SP1_APP}.bin"
+          BIN_NAME="takt-${SP1_APP}.bin"
           (cd "build-${SP1_APP}/zephyr" && sha256sum "${BIN_NAME}") > "build-${SP1_APP}/zephyr/${BIN_NAME}.sha256"
           cat "build-${SP1_APP}/zephyr/${BIN_NAME}.sha256"
           (cd "build-${SP1_APP}/zephyr" && sha256sum -c "${BIN_NAME}.sha256")
 
-      - name: Upload firmware artifact (sp1-${{ matrix.app }})
+      - name: Upload firmware artifact (takt-${{ matrix.app }})
         uses: actions/upload-artifact@v7
         with:
-          name: sp1-${{ matrix.app }}-firmware
+          name: takt-${{ matrix.app }}-firmware
           path: |
-            build-${{ matrix.app }}/zephyr/sp1-${{ matrix.app }}.bin
-            build-${{ matrix.app }}/zephyr/sp1-${{ matrix.app }}.bin.sha256
+            build-${{ matrix.app }}/zephyr/takt-${{ matrix.app }}.bin
+            build-${{ matrix.app }}/zephyr/takt-${{ matrix.app }}.bin.sha256
           if-no-files-found: error
