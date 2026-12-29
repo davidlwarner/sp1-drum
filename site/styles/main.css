@@ -238,14 +238,14 @@ input {
 .btn-primary {
   background: var(--accent);
   border-color: var(--accent);
-  color: #ffffff;
+  color: var(--accent-ink);
   box-shadow: 0 1px 0 rgba(255, 255, 255, 0.2) inset, 0 2px 6px rgba(224, 79, 26, 0.24);
 }
 
 .btn-primary:hover {
   background: var(--accent-hover);
   border-color: var(--accent-hover);
-  color: #ffffff;
+  color: var(--accent-ink);
 }
 
 .btn-sm {
@@ -627,7 +627,7 @@ input {
 .audio-player.is-playing .audio-play-btn {
   background: var(--accent);
   border-color: var(--accent);
-  color: #ffffff;
+  color: var(--accent-ink);
 }
 
 .audio-meta {
@@ -872,7 +872,7 @@ input {
 .euclid-step.is-hit {
   background: var(--accent);
   border-color: var(--accent);
-  color: #ffffff;
+  color: var(--accent-ink);
   font-weight: 700;
 }
 
@@ -1702,9 +1702,24 @@ input {
   }
 }
 
+.hw-interactive:focus-visible {
+  outline: none;
+  filter: drop-shadow(0 0 4px var(--accent));
+}
+
 @media (max-width: 680px) {
   .container {
     padding: 0 16px;
+  }
+
+  .site-header {
+    height: auto;
+    padding: 8px 0 4px;
+  }
+
+  .header-inner {
+    flex-wrap: wrap;
+    row-gap: 6px;
   }
 
   .brand-sub {
@@ -1712,7 +1727,26 @@ input {
   }
 
   .site-nav {
+    order: 3;
+    flex: 1 0 100%;
+    max-width: 100%;
+    gap: 2px;
+    justify-content: space-between;
+    overflow-x: auto;
+    white-space: nowrap;
+    padding: 4px 0 4px;
+    border-top: 1px solid var(--border-subtle);
+    scrollbar-width: none;
+  }
+
+  .site-nav::-webkit-scrollbar {
     display: none;
+  }
+
+  .site-nav a {
+    flex-shrink: 0;
+    padding: 5px 6px;
+    font-size: 12px;
   }
 
   .euclid-layout,

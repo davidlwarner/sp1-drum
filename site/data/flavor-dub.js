@@ -480,6 +480,7 @@ export const flavorDub = {
       },
     ],
   },
+  kitSelectorHint: 'Mode 5 · RWD / FWD',
   kits: [
     { number: '1', name: 'Warm Berlin', summary: '118 BPM · C min7 · Deep 4/4 kick, SKANK offbeat VA Saw stabs, rolling sub, woody rimshot, Chain delay.' },
     { number: '2', name: 'Underwater', summary: '112 BPM · F min9 · Muted thump kick, SPARSE Organ/Sine stabs, deep pedal sub, airy shaker, Matrix cavern delay.' },
@@ -492,22 +493,28 @@ export const flavorDub = {
     { track: 'T3', voice: 'Sub Bass', params: ['Sine↔Tri Tone + Sat', 'Decay / Gate', 'Legato Slide Time', 'Kick Duck Depth'] },
     { track: 'T4', voice: 'Perc Morph', params: ['Pitch / Tune', 'Rim ↔ Hat ↔ Shaker', 'Decay', 'Filter Cutoff'] },
   ],
-  extras: {
-    kind: 'dub',
-    delayRoutes: [
-      { id: '1', name: 'Chain', formula: 'A → B → C → D → A', detail: 'Long evolving 4.10 s dub spiral across all four tape heads.' },
-      { id: '2', name: 'Stereo Parallel', formula: 'A/C Left · B/D Right', detail: 'Wide stereo field with gentle cross-feedback between channels.' },
-      { id: '3', name: 'Ping-Pong Pairs', formula: 'A ↔ B (tight) + C ↔ D (wash)', detail: 'Dual rhythm bounce plus deep cavern wash.' },
-      { id: '4', name: 'Matrix / Star', formula: '0.7 neighbor + 0.3 opposite', detail: 'Dense interwoven dub space with rich cross-coupled tails.' },
-      { id: '5', name: 'Isolated', formula: 'A | B | C | D independent', detail: 'Four discrete stereo-panned multi-tap echoes with zero cross-bleed.' },
-    ],
-    delayRatios: [
-      { id: '1', name: 'Dub Classic', ratios: '1× · 1.5× · 2× · 3×' },
-      { id: '2', name: 'Golden', ratios: '1× · 1.25× · 1.62× · 2×' },
-      { id: '3', name: 'Tight', ratios: '1× · 1× · 1.5× · 2×' },
-      { id: '4', name: 'Half-Time', ratios: '1× · 2× · 3× · 4×' },
-    ],
-  },
+  extraSections: [
+    {
+      title: '4-Line 6 kHz Tape Delay Matrix (A–D)',
+      tag: '48 KB SRAM · up to 4.10 s chained',
+      tiles: [
+        { title: '1. Chain', meta: 'A → B → C → D → A', body: 'Long evolving 4.10 s dub spiral across all four tape heads.' },
+        { title: '2. Stereo Parallel', meta: 'A/C Left · B/D Right', body: 'Wide stereo field with gentle cross-feedback between channels.' },
+        { title: '3. Ping-Pong Pairs', meta: 'A ↔ B (tight) + C ↔ D (wash)', body: 'Dual rhythm bounce plus deep cavern wash.' },
+        { title: '4. Matrix / Star', meta: '0.7 neighbor + 0.3 opposite', body: 'Dense interwoven dub space with rich cross-coupled tails.' },
+        { title: '5. Isolated', meta: 'A | B | C | D independent', body: 'Four discrete stereo-panned multi-tap echoes with zero cross-bleed.' },
+      ],
+      table: {
+        headers: ['Ratio Spread (Mode 1 · Hold T_x + F2)', 'Line A–D Multipliers'],
+        rows: [
+          ['1. Dub Classic', '1× · 1.5× · 2× · 3×'],
+          ['2. Golden', '1× · 1.25× · 1.62× · 2×'],
+          ['3. Tight', '1× · 1× · 1.5× · 2×'],
+          ['4. Half-Time', '1× · 2× · 3× · 4×'],
+        ],
+      },
+    },
+  ],
   workflows: [
     {
       title: 'Classic Berlin Chord Throw',

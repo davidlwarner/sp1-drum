@@ -14,7 +14,7 @@ import { initEuclidWidget } from './euclid-widget.js';
 import { createAudioPlayer } from './audio-player.js';
 import { loadReleaseManifest, formatBytes, formatDate } from './release-loader.js';
 
-let activeFlavorId = 'drum';
+let activeFlavorId = FLAVORS[0]?.id || 'drum';
 let activeModeIndex = 0;
 let faceplate = null;
 let currentManifest = null;
@@ -24,7 +24,18 @@ function esc(str) {
     .replaceAll('&', '&amp;')
     .replaceAll('<', '&lt;')
     .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;');
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}
+
+function safeHref(url, fallback = REPO.releasesUrl) {
+  if (typeof url !== 'string') return fallback;
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === 'https:' ? parsed.href : fallback;
+  } catch {
+    return fallback;
+  }
 }
 
 function formatGestureHtml(gesture) {
@@ -37,11 +48,13 @@ function formatGestureHtml(gesture) {
     .join('');
 }
 
-/* ── Theme Toggle (prefers-color-scheme + localStorage) ─────────────────── */
+/* ── Theme Toggle (prefers-color-scheme + live system sync + localStorage) ─ */
 
 function initTheme() {
   const btn = document.getElementById('theme-toggle');
   if (!btn) return;
+
+  const mq = window.matchMedia('(prefers-color-scheme: dark)');
 
   const updateLabel = () => {
     const isDark = document.documentElement.dataset.theme === 'dark';
@@ -50,6 +63,19 @@ function initTheme() {
   };
 
   updateLabel();
+
+  if (typeof mq.addEventListener === 'function') {
+    mq.addEventListener('change', (evt) => {
+      try {
+        if (localStorage.getItem('takt-theme')) return;
+      } catch {
+        // Ignore storage errors in private browsing.
+      }
+      document.documentElement.dataset.theme = evt.matches ? 'dark' : 'light';
+      updateLabel();
+    });
+  }
+
   btn.addEventListener('click', () => {
     const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
     document.documentElement.dataset.theme = next;
@@ -99,8 +125,8 @@ function renderFlavorCards() {
           )
           .join('')}
       </div>
-      <div class="demo-stack" data-demos-for="${flavor.id}"></div>
-      <div class="flavor-download-box" data-download-for="${flavor.id}"></div>
+      <div class="demo-stack" data-demos-for="${esc(flavor.id)}"></div>
+      <div class="flavor-download-box" data-download-for="${esc(flavor.id)}"></div>
     `;
 
     const demoWrap = card.querySelector(`[data-demos-for="${flavor.id}"]`);
@@ -119,9 +145,13 @@ function renderFlavorCards() {
 function renderReleaseBindings(manifest) {
   currentManifest = manifest;
 
+  const releasesUrl = safeHref(manifest.releases_url, REPO.releasesUrl);
+  const ciUrl = safeHref(manifest.ci_workflow_url, REPO.ciUrl);
+
   const bar = document.getElementById('release-status-bar');
   if (bar) {
     if (manifest.release) {
+      const releaseUrl = safeHref(manifest.release.url, releasesUrl);
       const dateStr = formatDate(manifest.release.published_at);
       const badgeLabel = manifest.release.prerelease
         ? `${manifest.release.tag} · pre-release`
@@ -132,8 +162,8 @@ function renderReleaseBindings(manifest) {
           <span class="release-meta">${dateStr ? `Published ${esc(dateStr)} · ` : ''}Verified by CI Anti-Brick &amp; Memory Safety Gates</span>
         </div>
         <div class="release-bar-links">
-          <a href="${esc(manifest.release.url)}" target="_blank" rel="noopener">Release notes ↗</a>
-          <a href="${esc(manifest.releases_url)}" target="_blank" rel="noopener">All releases ↗</a>
+          <a href="${esc(releaseUrl)}" target="_blank" rel="noopener">Release notes ↗</a>
+          <a href="${esc(releasesUrl)}" target="_blank" rel="noopener">All releases ↗</a>
         </div>
       `;
     } else {
@@ -143,8 +173,8 @@ function renderReleaseBindings(manifest) {
           <span class="release-meta">No tagged GitHub Release yet — grab latest verified <code class="mono">.bin</code> artifacts from GitHub Actions CI (GitHub login required) or check Releases.</span>
         </div>
         <div class="release-bar-links">
-          <a href="${esc(manifest.ci_workflow_url)}" target="_blank" rel="noopener">Latest CI builds ↗</a>
-          <a href="${esc(manifest.releases_url)}" target="_blank" rel="noopener">GitHub Releases ↗</a>
+          <a href="${esc(ciUrl)}" target="_blank" rel="noopener">Latest CI builds ↗</a>
+          <a href="${esc(releasesUrl)}" target="_blank" rel="noopener">GitHub Releases ↗</a>
         </div>
       `;
     }
@@ -156,16 +186,18 @@ function renderReleaseBindings(manifest) {
 
     const binAsset = manifest.assets?.[flavor.binaryName];
     const shaAsset = manifest.assets?.[flavor.checksumName];
+    const binHref = binAsset?.url ? safeHref(binAsset.url, '') : '';
+    const shaHref = shaAsset?.url ? safeHref(shaAsset.url, '') : '';
 
-    if (binAsset && binAsset.url) {
+    if (binHref) {
       const sizeText = formatBytes(binAsset.size);
-      const shaText = binAsset.sha256 || (shaAsset ? `Checksum file: ${flavor.checksumName}` : '');
+      const shaText = binAsset.sha256 || (shaHref ? `Checksum file: ${flavor.checksumName}` : '');
       box.innerHTML = `
         <div class="flavor-cta-row">
-          <a class="btn btn-primary" href="${esc(binAsset.url)}" download="${esc(flavor.binaryName)}">
+          <a class="btn btn-primary" href="${esc(binHref)}" download="${esc(flavor.binaryName)}">
             Download ${esc(flavor.binaryName)}${sizeText ? ` (${esc(sizeText)})` : ''}
           </a>
-          <a class="btn" href="#${flavor.id}" data-jump-flavor="${flavor.id}">Open Manual</a>
+          <a class="btn" href="#${esc(flavor.id)}" data-jump-flavor="${esc(flavor.id)}">Open Manual</a>
         </div>
         ${
           shaText
@@ -174,7 +206,9 @@ function renderReleaseBindings(manifest) {
                 ${
                   binAsset.sha256
                     ? `<button type="button" class="sha-copy-btn" data-copy-sha="${esc(binAsset.sha256)}">Copy</button>`
-                    : `<a class="sha-copy-btn" href="${esc(shaAsset.url)}" target="_blank" rel="noopener">.sha256 ↗</a>`
+                    : shaHref
+                      ? `<a class="sha-copy-btn" href="${esc(shaHref)}" target="_blank" rel="noopener">.sha256 ↗</a>`
+                      : ''
                 }
               </div>`
             : ''
@@ -183,14 +217,14 @@ function renderReleaseBindings(manifest) {
     } else {
       box.innerHTML = `
         <div class="flavor-cta-row">
-          <a class="btn btn-primary" href="${esc(manifest.ci_workflow_url)}" target="_blank" rel="noopener">
+          <a class="btn btn-primary" href="${esc(ciUrl)}" target="_blank" rel="noopener">
             Get ${esc(flavor.ciArtifactName)} (CI) ↗
           </a>
-          <a class="btn" href="#${flavor.id}" data-jump-flavor="${flavor.id}">Open Manual</a>
+          <a class="btn" href="#${esc(flavor.id)}" data-jump-flavor="${esc(flavor.id)}">Open Manual</a>
         </div>
         <div class="sha-row">
           <span class="sha-hash">Auto-links directly to ${esc(flavor.binaryName)} + SHA-256 once a v* tag is released.</span>
-          <a class="sha-copy-btn" href="${esc(manifest.releases_url)}" target="_blank" rel="noopener">Releases ↗</a>
+          <a class="sha-copy-btn" href="${esc(releasesUrl)}" target="_blank" rel="noopener">Releases ↗</a>
         </div>
       `;
     }
@@ -269,7 +303,7 @@ function initTrackMeterDecoder() {
 
   const updatePreview = () => {
     const spec = TRACK_LED_METERS.find((m) => m.id === currentStyle) || TRACK_LED_METERS[0];
-    let raw = Number(sliderEl.value);
+    const raw = Number(sliderEl.value);
     let levels;
     let readout;
 
@@ -344,7 +378,7 @@ function renderFlavorSwitcher() {
   FLAVORS.forEach((flavor) => {
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.role = 'tab';
+    btn.setAttribute('role', 'tab');
     btn.id = `tab-flavor-${flavor.id}`;
     btn.className = `flavor-tab${flavor.id === activeFlavorId ? ' is-active' : ''}`;
     btn.setAttribute('aria-selected', String(flavor.id === activeFlavorId));
@@ -394,12 +428,15 @@ function renderManualContent() {
 
   renderFlavorSwitcher();
 
-  // Render Mode Tabs
   const modeTabsEl = document.getElementById('mode-tabs');
   modeTabsEl.innerHTML = '';
   flavor.modes.forEach((m, idx) => {
     const btn = document.createElement('button');
     btn.type = 'button';
+    btn.setAttribute('role', 'tab');
+    btn.id = `tab-mode-${flavor.id}-${m.number}`;
+    btn.setAttribute('aria-selected', String(idx === activeModeIndex));
+    btn.setAttribute('aria-controls', 'mode-panel');
     btn.className = `mode-tab${idx === activeModeIndex ? ' is-active' : ''}`;
     btn.innerHTML = `<span class="mode-tab-num">0${esc(m.number)}</span> ${esc(m.name)}`;
     btn.addEventListener('click', () => {
@@ -409,8 +446,9 @@ function renderManualContent() {
     modeTabsEl.appendChild(btn);
   });
 
-  // Render Mode Summary + Gesture Table
   const modePanel = document.getElementById('mode-panel');
+  modePanel.setAttribute('role', 'tabpanel');
+  modePanel.setAttribute('aria-labelledby', `tab-mode-${flavor.id}-${mode.number}`);
   modePanel.innerHTML = `
     <div class="mode-summary-bar">
       <p class="mode-summary-text">${esc(mode.summary)}</p>
@@ -453,7 +491,6 @@ function renderManualContent() {
     tbody.appendChild(tr);
   });
 
-  // Render Hold-Function Overlay, Tracks, Kits, Voice Matrix, Extras, Workflows, MIDI
   const deepEl = document.getElementById('flavor-deep-dive');
   deepEl.innerHTML = `
     <div class="manual-subsection">
@@ -498,12 +535,12 @@ function renderManualContent() {
       </div>
     </div>
 
-    ${renderFlavorExtrasHtml(flavor)}
+    ${renderExtraSectionsHtml(flavor.extraSections)}
 
     <div class="manual-subsection">
       <h3 class="sub-heading">
         <span>4 Curated Kits &amp; Deep 4×4 Voice Edit</span>
-        <span class="sub-tag">${flavor.id === 'drum' ? 'Mode 3 · RWD / FWD' : 'Mode 5 · RWD / FWD'}</span>
+        <span class="sub-tag">${esc(flavor.kitSelectorHint || 'RWD / FWD')}</span>
       </h3>
       <div class="card-grid-2" style="margin-bottom: 14px;">
         ${flavor.kits
@@ -601,7 +638,6 @@ function renderManualContent() {
     </div>
   `;
 
-  // Wire Function-overlay rows to faceplate highlights too
   const fnTbody = deepEl.querySelector('#fn-overlay-tbody');
   flavor.fnOverlay.rows.forEach((row) => {
     const tr = document.createElement('tr');
@@ -628,83 +664,62 @@ function renderManualContent() {
   buildPrintSheet(flavor);
 }
 
-function renderFlavorExtrasHtml(flavor) {
-  if (!flavor.extras) return '';
+function renderExtraSectionsHtml(sections) {
+  if (!Array.isArray(sections) || sections.length === 0) return '';
 
-  if (flavor.extras.kind === 'dub') {
-    return `
+  return sections
+    .map(
+      (sec) => `
       <div class="manual-subsection">
         <h3 class="sub-heading">
-          <span>4-Line 6 kHz Tape Delay Matrix (A–D)</span>
-          <span class="sub-tag">48 KB SRAM · up to 4.10 s chained</span>
+          <span>${esc(sec.title)}</span>
+          ${sec.tag ? `<span class="sub-tag">${esc(sec.tag)}</span>` : ''}
         </h3>
-        <div class="card-grid-2" style="margin-bottom: 12px;">
-          ${flavor.extras.delayRoutes
-            .map(
-              (r) => `
-            <div class="info-tile">
-              <div class="info-tile-head">
-                <span class="info-tile-title">${esc(r.id)}. ${esc(r.name)}</span>
-                <span class="info-tile-meta">${esc(r.formula)}</span>
-              </div>
-              <p>${esc(r.detail)}</p>
-            </div>`,
-            )
-            .join('')}
-        </div>
-        <div class="table-wrap">
-          <table class="manual-table">
-            <thead>
-              <tr>
-                <th>Ratio Spread (Mode 1 · Hold T_x + F2)</th>
-                <th>Line A–D Multipliers</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${flavor.extras.delayRatios
-                .map(
-                  (rt) => `
-                <tr>
-                  <td class="cell-target">${esc(rt.id)}. ${esc(rt.name)}</td>
-                  <td class="mono">${esc(rt.ratios)}</td>
-                </tr>`,
-                )
-                .join('')}
-            </tbody>
-          </table>
-        </div>
-      </div>
-    `;
-  }
-
-  if (flavor.extras.kind === 'drum') {
-    return `
-      <div class="manual-subsection">
-        <h3 class="sub-heading">
-          <span>303 Acid Scales &amp; DS71 Dub Siren Waveforms</span>
-          <span class="sub-tag">Mode 5 + Hold Function</span>
-        </h3>
-        <div class="card-grid-2">
-          <div class="info-tile">
-            <div class="info-tile-head">
-              <span class="info-tile-title">6 Quantized 303 Scales</span>
-              <span class="info-tile-meta">Mode 5 · Hold T1 + F2</span>
-            </div>
-            <p class="mono" style="margin-top:6px;">${flavor.extras.acidScales.map(esc).join(' · ')}</p>
-          </div>
-          <div class="info-tile">
-            <div class="info-tile-head">
-              <span class="info-tile-title">4 Dub Siren Waveform Pads</span>
-              <span class="info-tile-meta">Hold Fn + T1–T4</span>
-            </div>
-            <p>${flavor.extras.sirenWaves.map((w) => `<strong>${esc(w.pad)}</strong> ${esc(w.name)}`).join(' · ')}</p>
-          </div>
-        </div>
-      </div>
-    `;
-  }
-
-  return '';
+        ${
+          Array.isArray(sec.tiles) && sec.tiles.length > 0
+            ? `<div class="card-grid-2" style="${sec.table ? 'margin-bottom: 12px;' : ''}">
+                ${sec.tiles
+                  .map(
+                    (tile) => `
+                  <div class="info-tile">
+                    <div class="info-tile-head">
+                      <span class="info-tile-title">${esc(tile.title)}</span>
+                      ${tile.meta ? `<span class="info-tile-meta">${esc(tile.meta)}</span>` : ''}
+                    </div>
+                    <p${tile.mono ? ' class="mono" style="margin-top:6px;"' : ''}>${esc(tile.body)}</p>
+                  </div>`,
+                  )
+                  .join('')}
+              </div>`
+            : ''
+        }
+        ${
+          sec.table
+            ? `<div class="table-wrap">
+                <table class="manual-table">
+                  <thead>
+                    <tr>${sec.table.headers.map((h) => `<th>${esc(h)}</th>`).join('')}</tr>
+                  </thead>
+                  <tbody>
+                    ${sec.table.rows
+                      .map(
+                        (cols) =>
+                          `<tr>${cols
+                            .map(
+                              (col, idx) =>
+                                `<td class="${idx === 0 ? 'cell-target' : 'mono'}">${esc(col)}</td>`,
+                            )
+                            .join('')}</tr>`,
+                      )
+                      .join('')}
+                  </tbody>
+                </table>
+              </div>`
+            : ''
+        }
+      </div>`,
+    )
+    .join('');
 }
 
 function selectFlavor(id, { updateHash = false, scrollToManual = false } = {}) {
@@ -723,6 +738,35 @@ function selectFlavor(id, { updateHash = false, scrollToManual = false } = {}) {
 }
 
 /* ── 1-Page Printable Pocket Cheat Sheet ────────────────────────────────── */
+
+function formatModePrintColumns(mode) {
+  const faderRows = mode.rows.filter((r) => /^F\d/.test(r.gesture));
+  const f14 = faderRows.length === 1
+    ? faderRows[0].target
+    : faderRows.map((r) => `${r.gesture}: ${r.target}`).join(' · ');
+
+  const taps = mode.rows
+    .filter((r) => r.gesture.startsWith('Tap T') || /^Hold T1[–-]T4$/.test(r.gesture))
+    .map((r) => `${r.gesture}: ${r.target}`)
+    .join(' · ');
+
+  const rwd = mode.rows
+    .filter((r) => r.gesture.includes('RWD'))
+    .map((r) => r.target)
+    .join(' · ');
+
+  const holds = mode.rows
+    .filter((r) => /^Hold T[^\s]*\s*\+\s*F/.test(r.gesture))
+    .map((r) => `${r.gesture.replace(/^Hold\s+/, '')}: ${r.target}`)
+    .join(' · ');
+
+  return {
+    f14: f14 || '—',
+    taps: taps || '—',
+    rwd: rwd || '—',
+    holds: holds || mode.printHoldFallback || '—',
+  };
+}
 
 function buildPrintSheet(flavor) {
   const sheet = document.getElementById('print-sheet');
@@ -749,7 +793,7 @@ function buildPrintSheet(flavor) {
         <tr>
           <th>Mode (Side LED)</th>
           <th>Unshifted F1–F4</th>
-          <th>Tap T1–T4</th>
+          <th>Tap / Hold T1–T4</th>
           <th>RWD / FWD</th>
           <th>Hold T_x + F1..F4</th>
         </tr>
@@ -757,17 +801,14 @@ function buildPrintSheet(flavor) {
       <tbody>
         ${flavor.modes
           .map((m) => {
-            const f14 = m.rows.find((r) => r.gesture === 'F1–F4' || r.gesture === 'F1')?.target || '';
-            const taps = m.rows.filter((r) => r.gesture.startsWith('Tap T') || r.gesture.startsWith('Hold T1–T4')).map((r) => `${r.gesture}: ${r.target}`).join(' · ');
-            const rwd = m.rows.find((r) => r.gesture.includes('RWD'))?.target || '';
-            const holds = m.rows.filter((r) => r.gesture.startsWith('Hold T_') || /^Hold T\d/.test(r.gesture)).map((r) => `${r.gesture.replace('Hold ', '')} ${r.target}`).join(' · ');
+            const cols = formatModePrintColumns(m);
             return `
               <tr>
                 <td><strong>${esc(m.number)}. ${esc(m.name)}</strong><br/><em>${esc(m.sideLedLabel)}</em></td>
-                <td>${esc(f14)}</td>
-                <td>${esc(taps)}</td>
-                <td>${esc(rwd)}</td>
-                <td>${esc(holds || 'F1–F4 live over held stutter')}</td>
+                <td>${esc(cols.f14)}</td>
+                <td>${esc(cols.taps)}</td>
+                <td>${esc(cols.rwd)}</td>
+                <td>${esc(cols.holds)}</td>
               </tr>`;
           })
           .join('')}
@@ -854,7 +895,7 @@ function renderFlashingAndCredits() {
       (c) => `
       <article class="credit-card">
         <div class="credit-head">
-          <a class="credit-name" href="${esc(c.url)}" target="_blank" rel="noopener">${esc(c.name)} ↗</a>
+          <a class="credit-name" href="${esc(safeHref(c.url, REPO.url))}" target="_blank" rel="noopener">${esc(c.name)} ↗</a>
         </div>
         <div class="credit-author">${esc(c.author)}</div>
         <p class="credit-role">${esc(c.role)}</p>
@@ -866,9 +907,13 @@ function renderFlashingAndCredits() {
 
 /* ── Hash Deep-Link Routing & Active Nav Observer ───────────────────────── */
 
+function hasFlavorId(id) {
+  return FLAVORS.some((f) => f.id === id);
+}
+
 function handleHashChange() {
   const hash = window.location.hash.replace('#', '').toLowerCase();
-  if (hash === 'drum' || hash === 'dub') {
+  if (hasFlavorId(hash)) {
     selectFlavor(hash);
     const manuals = document.getElementById('manuals');
     if (manuals) manuals.scrollIntoView({ behavior: 'smooth' });
@@ -890,7 +935,7 @@ function initNavObserver() {
         const id = entry.target.id;
         navLinks.forEach((link) => {
           const href = link.getAttribute('href') || '';
-          const match = href === `#${id}` || (id === 'manuals' && (href === '#drum' || href === '#dub'));
+          const match = href === `#${id}` || (id === 'manuals' && hasFlavorId(href.replace('#', '')));
           link.classList.toggle('is-active', match);
         });
       });
@@ -930,12 +975,12 @@ function init() {
           return;
         }
 
-        // Find matching row in current mode
         const rows = Array.from(document.querySelectorAll('#mode-gesture-tbody tr'));
+        const isFader = /^F\d+$/.test(controlId);
         const matchIdx = mode.rows.findIndex((r) => {
           const btns = r.highlight?.buttons || [];
           const faders = r.highlight?.faders || [];
-          if (controlId.startsWith('F')) {
+          if (isFader) {
             return faders.includes(Number(controlId.slice(1)) - 1);
           }
           return btns.includes(controlId);
@@ -956,9 +1001,8 @@ function init() {
     });
   }
 
-  // Respect initial hash (#drum / #dub)
   const initialHash = window.location.hash.replace('#', '').toLowerCase();
-  if (initialHash === 'dub' || initialHash === 'drum') {
+  if (hasFlavorId(initialHash)) {
     activeFlavorId = initialHash;
   }
   renderManualContent();

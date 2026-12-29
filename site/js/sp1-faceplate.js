@@ -2,9 +2,15 @@
  * Interactive Teenage Engineering SP-1 Faceplate SVG & Dual 4-LED Simulator.
  * Renders the 4 vertical analog faders (F1-F4), 4 Track LEDs, 4 Track buttons (T1-T4),
  * Play, 4 Side/Play LEDs, Function (••), RWD/FWD rocker, and Vol-/Vol+ rocker.
+ *
+ * Performance & Accessibility:
+ * - Every interactive control supports keyboard focus (tabindex=0, role=button, Enter/Space).
+ * - Animation loop pauses automatically when off-screen (IntersectionObserver) or when the
+ *   tab is hidden (visibilitychange), and throttles LED updates to ~16 Hz.
  */
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
+const LED_FRAME_INTERVAL_MS = 62;
 
 function el(tag, attrs = {}, children = []) {
   const node = document.createElementNS(SVG_NS, tag);
@@ -59,7 +65,6 @@ export function computeTrackMeterLeds(style, value, slots = 4, phase = 0) {
     if (s <= 4) {
       return [0, 1, 2, 3].map((i) => (i === idx ? 1 : 0.08));
     }
-    // 5..7 slots use smooth interpolated pair across 4 LEDs
     const pos = (idx / (s - 1)) * 3;
     return [0, 1, 2, 3].map((i) => Math.max(0.08, 1 - Math.abs(pos - i)));
   }
@@ -87,7 +92,6 @@ export function computeTrackMeterLeds(style, value, slots = 4, phase = 0) {
     return [0, 1, 2, 3].map((i) => (i === active ? 1 : 0.14));
   }
 
-  // Default: rhythmic drum trigger flashes
   const step = Math.floor(phase * 4.5) % 4;
   return [0, 1, 2, 3].map((i) => (i === step ? 0.95 : 0.18));
 }
@@ -97,6 +101,8 @@ export class Sp1Faceplate {
     this.container = container;
     this.onControlClick = onControlClick || (() => {});
     this.reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    this.isInView = true;
+    this.isDocVisible = !document.hidden;
     this.state = {
       modeSideLeds: [0],
       buttons: [],
@@ -108,6 +114,8 @@ export class Sp1Faceplate {
     };
     this.phase = 0;
     this.rafId = null;
+    this.lastFrameTime = 0;
+    this.lastRenderTime = 0;
     this.els = {
       buttons: {},
       faders: [],
@@ -117,7 +125,21 @@ export class Sp1Faceplate {
     };
 
     this._buildSvg();
-    this._startLoop();
+    this._bindLifecycle();
+    this._syncLoopState();
+  }
+
+  _bindInteractive(node, controlId, ariaLabel) {
+    node.setAttribute('tabindex', '0');
+    node.setAttribute('role', 'button');
+    node.setAttribute('aria-label', ariaLabel);
+    node.addEventListener('click', () => this.onControlClick(controlId));
+    node.addEventListener('keydown', (evt) => {
+      if (evt.key === 'Enter' || evt.key === ' ') {
+        evt.preventDefault();
+        this.onControlClick(controlId);
+      }
+    });
   }
 
   _buildSvg() {
@@ -125,7 +147,7 @@ export class Sp1Faceplate {
 
     const svg = el('svg', {
       viewBox: '0 0 260 400',
-      role: 'img',
+      role: 'group',
       'aria-label': 'Interactive Teenage Engineering SP-1 hardware faceplate diagram',
     });
 
@@ -189,7 +211,6 @@ export class Sp1Faceplate {
         'data-control': `F${i + 1}`,
       });
 
-      // Fader label
       faderGroup.appendChild(el('text', {
         x: cx,
         y: 68,
@@ -200,7 +221,6 @@ export class Sp1Faceplate {
         'font-weight': '600',
       }, [`F${i + 1}`]));
 
-      // Recessed fader bay
       const bay = el('rect', {
         x: cx - 14,
         y: 74,
@@ -213,7 +233,6 @@ export class Sp1Faceplate {
       });
       faderGroup.appendChild(bay);
 
-      // Center detent tick
       faderGroup.appendChild(el('line', {
         x1: cx - 10,
         y1: 133,
@@ -223,7 +242,6 @@ export class Sp1Faceplate {
         'stroke-width': '1',
       }));
 
-      // Slider rail
       faderGroup.appendChild(el('rect', {
         x: cx - 2.5,
         y: 84,
@@ -233,7 +251,6 @@ export class Sp1Faceplate {
         fill: 'var(--hw-slot)',
       }));
 
-      // Slider thumb cap
       const thumb = el('rect', {
         x: cx - 10,
         y: 124,
@@ -246,12 +263,11 @@ export class Sp1Faceplate {
       });
       faderGroup.appendChild(thumb);
 
-      faderGroup.addEventListener('click', () => this.onControlClick(`F${i + 1}`));
+      this._bindInteractive(faderGroup, `F${i + 1}`, `Inspect Fader ${i + 1} control`);
       svg.appendChild(faderGroup);
       this.els.faders.push(bay);
       this.els.faderThumbs.push(thumb);
 
-      // Track LED (PWM2)
       const ledGlow = el('circle', {
         cx,
         cy: 208,
@@ -263,7 +279,6 @@ export class Sp1Faceplate {
       svg.appendChild(ledGlow);
       this.els.trackLeds.push(ledGlow);
 
-      // Track Button (T1-T4)
       const btnG = el('g', {
         class: 'hw-interactive',
         'data-control': `T${i + 1}`,
@@ -289,12 +304,11 @@ export class Sp1Faceplate {
       }, [`T${i + 1}`]);
       btnG.appendChild(btnRect);
       btnG.appendChild(btnTxt);
-      btnG.addEventListener('click', () => this.onControlClick(`T${i + 1}`));
+      this._bindInteractive(btnG, `T${i + 1}`, `Inspect Track ${i + 1} button`);
       svg.appendChild(btnG);
       this.els.buttons[`T${i + 1}`] = { rect: btnRect, text: btnTxt };
     });
 
-    // Divider line separating Faders/Tracks from Transport & Side LEDs
     svg.appendChild(el('line', {
       x1: 36,
       y1: 266,
@@ -304,8 +318,7 @@ export class Sp1Faceplate {
       'stroke-width': '1',
     }));
 
-    // Left lower deck: Volume Rocker (Vol+ / Vol-) + Transport Rocker (RWD / FWD)
-    const mkBtn = (id, x, y, w, h, label, rx = 8) => {
+    const mkBtn = (id, x, y, w, h, label, ariaLabel, rx = 8) => {
       const g = el('g', { class: 'hw-interactive', 'data-control': id });
       const rect = el('rect', {
         x,
@@ -328,23 +341,17 @@ export class Sp1Faceplate {
       }, [label]);
       g.appendChild(rect);
       g.appendChild(text);
-      g.addEventListener('click', () => this.onControlClick(id));
+      this._bindInteractive(g, id, ariaLabel);
       svg.appendChild(g);
       this.els.buttons[id] = { rect, text };
     };
 
-    // Vol+ / Vol- (standalone)
-    mkBtn('VOL_UP', 38, 282, 42, 34, 'VOL +', 7);
-    mkBtn('VOL_DN', 38, 322, 42, 34, 'VOL −', 7);
+    mkBtn('VOL_UP', 38, 282, 42, 34, 'VOL +', 'Inspect Volume Up button', 7);
+    mkBtn('VOL_DN', 38, 322, 42, 34, 'VOL −', 'Inspect Volume Down button', 7);
+    mkBtn('RWD', 92, 322, 42, 34, '« RWD', 'Inspect Rewind rocker button', 7);
+    mkBtn('FWD', 138, 322, 42, 34, 'FWD »', 'Inspect Fast Forward rocker button', 7);
+    mkBtn('PLAY', 92, 282, 88, 34, '▶ PLAY', 'Inspect Play transport button', 7);
 
-    // RWD / FWD rocker
-    mkBtn('RWD', 92, 322, 42, 34, '« RWD', 7);
-    mkBtn('FWD', 138, 322, 42, 34, 'FWD »', 7);
-
-    // Play button (top-center-right above Side LEDs)
-    mkBtn('PLAY', 92, 282, 88, 34, '▶ PLAY', 7);
-
-    // Right column: 4 Side/Play LEDs (PWM3) + Function (••) button
     svg.appendChild(el('text', {
       x: 205,
       y: 280,
@@ -368,9 +375,8 @@ export class Sp1Faceplate {
       this.els.sideLeds.push(sLed);
     });
 
-    mkBtn('FN', 186, 340, 38, 26, '•• FN', 13);
+    mkBtn('FN', 186, 340, 38, 26, '•• FN', 'Inspect Function button', 13);
 
-    // Speaker grille dots (subtle hardware detail)
     for (let row = 0; row < 2; row += 1) {
       for (let col = 0; col < 5; col += 1) {
         svg.appendChild(el('circle', {
@@ -384,6 +390,47 @@ export class Sp1Faceplate {
 
     this.container.appendChild(svg);
     this._applyStaticHighlights();
+    this._renderLeds();
+  }
+
+  _bindLifecycle() {
+    if ('IntersectionObserver' in window) {
+      this._io = new IntersectionObserver(
+        (entries) => {
+          this.isInView = Boolean(entries[0]?.isIntersecting);
+          this._syncLoopState();
+        },
+        { threshold: 0.05 },
+      );
+      this._io.observe(this.container);
+    }
+
+    document.addEventListener('visibilitychange', () => {
+      this.isDocVisible = !document.hidden;
+      this._syncLoopState();
+    });
+  }
+
+  _syncLoopState() {
+    const shouldRun = !this.reducedMotion && this.isInView && this.isDocVisible;
+    if (shouldRun && this.rafId === null) {
+      this.lastFrameTime = performance.now();
+      this.lastRenderTime = 0;
+      const tick = (now) => {
+        const dt = Math.min(0.25, (now - this.lastFrameTime) / 1000);
+        this.lastFrameTime = now;
+        this.phase += dt;
+        if (now - this.lastRenderTime >= LED_FRAME_INTERVAL_MS) {
+          this.lastRenderTime = now;
+          this._renderLeds();
+        }
+        this.rafId = requestAnimationFrame(tick);
+      };
+      this.rafId = requestAnimationFrame(tick);
+    } else if (!shouldRun && this.rafId !== null) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
   }
 
   setState(next) {
@@ -406,7 +453,7 @@ export class Sp1Faceplate {
       const isOn = activeBtns.has(id);
       refs.rect.setAttribute('fill', isOn ? 'var(--accent)' : 'var(--hw-btn)');
       refs.rect.setAttribute('stroke', isOn ? 'var(--accent)' : 'var(--hw-btn-border)');
-      refs.text.setAttribute('fill', isOn ? '#ffffff' : 'var(--hw-btn-text)');
+      refs.text.setAttribute('fill', isOn ? 'var(--accent-ink)' : 'var(--hw-btn-text)');
     }
 
     this.els.faders.forEach((bay, idx) => {
@@ -417,7 +464,6 @@ export class Sp1Faceplate {
       const thumb = this.els.faderThumbs[idx];
       const defaultPos = [0.68, 0.52, 0.4, 0.62][idx];
       const pos = isOn ? norm : defaultPos;
-      // Rail runs y=84..182, thumb height=14 -> top y=84..168
       const y = 168 - pos * 84;
       thumb.setAttribute('y', y.toFixed(1));
       thumb.setAttribute('fill', isOn ? 'var(--accent)' : 'var(--hw-btn)');
@@ -470,21 +516,5 @@ export class Sp1Faceplate {
         led.removeAttribute('filter');
       }
     });
-  }
-
-  _startLoop() {
-    if (this.reducedMotion) {
-      this._renderLeds();
-      return;
-    }
-    let last = performance.now();
-    const tick = (now) => {
-      const dt = (now - last) / 1000;
-      last = now;
-      this.phase += dt;
-      this._renderLeds();
-      this.rafId = requestAnimationFrame(tick);
-    };
-    this.rafId = requestAnimationFrame(tick);
   }
 }

@@ -1,10 +1,10 @@
 /**
  * Tactile Hardware-Styled Audio Demo Mini-Player.
- * Ensures only one DSP audio preview plays at a time.
+ * Ensures only one DSP audio preview plays at a time, syncs UI strictly to media
+ * events, and supports full keyboard seeking on the progress slider.
  */
 
 let activeAudio = null;
-let activeContainer = null;
 
 function formatTime(sec) {
   if (!Number.isFinite(sec) || sec < 0) return '0:00';
@@ -52,48 +52,97 @@ export function createAudioPlayer(demo) {
       : '<svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true"><polygon points="2,1 11,6 2,11"></polygon></svg>';
   };
 
+  const syncProgressUi = () => {
+    if (!Number.isFinite(audio.duration) || audio.duration <= 0) return;
+    const pct = Math.max(0, Math.min(100, (audio.currentTime / audio.duration) * 100));
+    progressFill.style.width = `${pct.toFixed(1)}%`;
+    progressBar.setAttribute('aria-valuenow', String(Math.round(pct)));
+    timeEl.textContent = `${formatTime(audio.currentTime)} / ${formatTime(audio.duration)}`;
+  };
+
   btn.addEventListener('click', () => {
     if (audio.paused) {
       if (activeAudio && activeAudio !== audio) {
         activeAudio.pause();
-        if (activeContainer) activeContainer.classList.remove('is-playing');
       }
-      audio.play().catch(() => {});
-      activeAudio = audio;
-      activeContainer = wrap;
-      setPlayingUi(true);
+      const playPromise = audio.play();
+      if (playPromise && typeof playPromise.catch === 'function') {
+        playPromise.catch(() => {
+          setPlayingUi(false);
+          if (activeAudio === audio) activeAudio = null;
+        });
+      }
     } else {
       audio.pause();
-      setPlayingUi(false);
     }
   });
 
-  audio.addEventListener('pause', () => setPlayingUi(false));
+  audio.addEventListener('play', () => {
+    if (activeAudio && activeAudio !== audio) {
+      activeAudio.pause();
+    }
+    activeAudio = audio;
+    setPlayingUi(true);
+  });
+
+  audio.addEventListener('pause', () => {
+    setPlayingUi(false);
+    if (activeAudio === audio) activeAudio = null;
+  });
+
+  audio.addEventListener('error', () => {
+    setPlayingUi(false);
+    if (activeAudio === audio) activeAudio = null;
+  });
+
   audio.addEventListener('ended', () => {
     setPlayingUi(false);
+    if (activeAudio === audio) activeAudio = null;
     progressFill.style.width = '0%';
-    timeEl.textContent = formatTime(audio.duration) || demo.duration;
+    progressBar.setAttribute('aria-valuenow', '0');
+    timeEl.textContent = Number.isFinite(audio.duration) && audio.duration > 0
+      ? formatTime(audio.duration)
+      : demo.duration;
   });
 
   audio.addEventListener('loadedmetadata', () => {
-    if (Number.isFinite(audio.duration)) {
+    if (Number.isFinite(audio.duration) && audio.duration > 0) {
       timeEl.textContent = formatTime(audio.duration);
     }
   });
 
-  audio.addEventListener('timeupdate', () => {
-    if (!Number.isFinite(audio.duration) || audio.duration <= 0) return;
-    const pct = (audio.currentTime / audio.duration) * 100;
-    progressFill.style.width = `${pct.toFixed(1)}%`;
-    progressBar.setAttribute('aria-valuenow', String(Math.round(pct)));
-    timeEl.textContent = `${formatTime(audio.currentTime)} / ${formatTime(audio.duration)}`;
-  });
+  audio.addEventListener('timeupdate', syncProgressUi);
 
   progressBar.addEventListener('click', (evt) => {
     if (!Number.isFinite(audio.duration) || audio.duration <= 0) return;
     const rect = progressBar.getBoundingClientRect();
     const ratio = Math.max(0, Math.min(1, (evt.clientX - rect.left) / rect.width));
     audio.currentTime = ratio * audio.duration;
+    syncProgressUi();
+  });
+
+  progressBar.addEventListener('keydown', (evt) => {
+    if (!Number.isFinite(audio.duration) || audio.duration <= 0) return;
+    let nextTime = null;
+    if (evt.key === 'ArrowLeft' || evt.key === 'ArrowDown') {
+      nextTime = Math.max(0, audio.currentTime - 1);
+    } else if (evt.key === 'ArrowRight' || evt.key === 'ArrowUp') {
+      nextTime = Math.min(audio.duration, audio.currentTime + 1);
+    } else if (evt.key === 'PageDown') {
+      nextTime = Math.max(0, audio.currentTime - 2);
+    } else if (evt.key === 'PageUp') {
+      nextTime = Math.min(audio.duration, audio.currentTime + 2);
+    } else if (evt.key === 'Home') {
+      nextTime = 0;
+    } else if (evt.key === 'End') {
+      nextTime = audio.duration;
+    }
+
+    if (nextTime !== null) {
+      evt.preventDefault();
+      audio.currentTime = nextTime;
+      syncProgressUi();
+    }
   });
 
   return wrap;

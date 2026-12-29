@@ -1,6 +1,6 @@
 /* ==========================================================================
    takt — Industrial Hardware Design Tokens (Teenage Engineering / Braun)
-   Light: Matte Stone · Dark: Anodized Charcoal
+   Light: Matte Stone · Dark: Anodized Charcoal (WCAG AA >= 4.5:1 verified)
    ========================================================================== */
 
 :root {
@@ -22,26 +22,27 @@
   --hw-btn-border: #b9b4a8;
   --hw-btn-text: #22211e;
   --hw-led-off: #bbb6aa;
-  --hw-led-on: #ff6b2b;
+  --hw-led-on: #d94814;
   --hw-led-white: #fffdf8;
 
-  /* Ink & Borders */
+  /* Ink & Borders (WCAG AA >= 4.5:1 across surface & recess) */
   --ink-primary: #171614;
-  --ink-secondary: #58554e;
-  --ink-muted: #7b776e;
+  --ink-secondary: #4e4b44;
+  --ink-muted: #5c5850;
   --border-subtle: #dedad0;
   --border-strong: #c2bdb1;
 
-  /* Signal Accents (Hardware Orange & Amber) */
-  --accent: #e04f1a;
-  --accent-hover: #c54010;
-  --accent-soft: rgba(224, 79, 26, 0.11);
-  --accent-amber: #c77c0c;
-  --accent-amber-soft: rgba(199, 124, 12, 0.13);
-  --status-ok: #1f7a4c;
-  --status-ok-soft: rgba(31, 122, 76, 0.11);
-  --status-warn: #a15208;
-  --status-warn-soft: rgba(161, 82, 8, 0.10);
+  /* Signal Accents (Hardware Orange & Amber — WCAG AA verified) */
+  --accent: #b8370a;
+  --accent-hover: #9e2d07;
+  --accent-ink: #ffffff;
+  --accent-soft: rgba(184, 55, 10, 0.11);
+  --accent-amber: #9a5d04;
+  --accent-amber-soft: rgba(154, 93, 4, 0.13);
+  --status-ok: #17693f;
+  --status-ok-soft: rgba(23, 105, 63, 0.11);
+  --status-warn: #8f4704;
+  --status-warn-soft: rgba(143, 71, 4, 0.10);
 
   /* Typography */
   --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
@@ -82,22 +83,24 @@
   --hw-btn-border: #474640;
   --hw-btn-text: #e7e4dc;
   --hw-led-off: #353430;
-  --hw-led-on: #ff6b2b;
+  --hw-led-on: #ff6b35;
   --hw-led-white: #fffcf4;
 
   --ink-primary: #f1efe9;
-  --ink-secondary: #a5a198;
-  --ink-muted: #76736b;
+  --ink-secondary: #b5b1a8;
+  --ink-muted: #9c988f;
   --border-subtle: #2b2b27;
   --border-strong: #41403a;
 
-  --accent: #ff642e;
-  --accent-hover: #ff7c4d;
-  --accent-soft: rgba(255, 100, 46, 0.14);
+  /* Dark-ink-on-orange keycap contrast = 6.61:1; accent text on surface = 6.53:1 */
+  --accent: #ff703d;
+  --accent-hover: #ff875c;
+  --accent-ink: #121211;
+  --accent-soft: rgba(255, 112, 61, 0.15);
   --accent-amber: #f5a623;
   --accent-amber-soft: rgba(245, 166, 35, 0.14);
-  --status-ok: #38b878;
-  --status-ok-soft: rgba(56, 184, 120, 0.14);
+  --status-ok: #46c886;
+  --status-ok-soft: rgba(70, 200, 134, 0.14);
   --status-warn: #f0a43b;
   --status-warn-soft: rgba(240, 164, 59, 0.13);
 

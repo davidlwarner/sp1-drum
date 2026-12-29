@@ -271,6 +271,7 @@ export const flavorDrum = {
       sideLeds: [3],
       sideLedLabel: 'Side LED 4',
       trackLedDefault: 'triggers',
+      printHoldFallback: 'F1–F4 sweep Master FX live over held T1–T4 stutter ratchets',
       summary: 'Master live FX console: resonant DJ isolator, ZOH bitcrusher, tape-gliding Doppler ping-pong delay, momentary 1/8–1/64 stutters (with live faders!), and ±6% DJ tempo bend.',
       rows: [
         {
@@ -472,6 +473,7 @@ export const flavorDrum = {
       },
     ],
   },
+  kitSelectorHint: 'Mode 3 · RWD / FWD',
   kits: [
     { number: '1', name: '808 / 909 + Acid', summary: 'Classic deep sub kick, crisp snare, metallic 909 hat, and resonant Phrygian acid bass.' },
     { number: '2', name: 'Dry Woody + Sub Acid', summary: 'Tight acoustic-leaning rimshot pocket, short dry hats, and warm low-cutoff sub bass.' },
@@ -484,16 +486,25 @@ export const flavorDrum = {
     { track: 'T3', voice: 'Metallic Hat', params: ['6-Osc Cluster Tune', 'Closed ↔ Open Decay', 'HP SVF Cutoff', 'Metal ↔ Noise'] },
     { track: 'T4', voice: '303 Acid Bass', params: ['Filter Cutoff', 'Resonance', 'Envelope Mod', 'Decay'] },
   ],
-  extras: {
-    kind: 'drum',
-    acidScales: ['Minor Pentatonic', 'Natural Minor', 'Phrygian (default)', 'Dorian', 'Acid Oct-5th', 'Chromatic'],
-    sirenWaves: [
-      { pad: 'T1', name: 'Smooth Triangle', detail: 'Classic warm rising/falling horn wobble' },
-      { pad: 'T2', name: '2-Tone Square', detail: 'Alternating Jamaican soundsystem alarm' },
-      { pad: 'T3', name: 'Falling Saw Laser', detail: 'Sharp downward dub laser zap' },
-      { pad: 'T4', name: 'Rising Saw Alarm', detail: 'Urgent upward tension riser' },
-    ],
-  },
+  extraSections: [
+    {
+      title: '303 Acid Scales & DS71 Dub Siren Waveforms',
+      tag: 'Mode 5 + Hold Function',
+      tiles: [
+        {
+          title: '6 Quantized 303 Scales',
+          meta: 'Mode 5 · Hold T1 + F2',
+          body: 'Minor Pentatonic · Natural Minor · Phrygian (default) · Dorian · Acid Oct-5th · Chromatic',
+          mono: true,
+        },
+        {
+          title: '4 Dub Siren Waveform Pads',
+          meta: 'Hold Fn + T1–T4',
+          body: 'T1 Smooth Triangle · T2 2-Tone Square · T3 Falling Saw Laser · T4 Rising Saw Alarm',
+        },
+      ],
+    },
+  ],
   workflows: [
     {
       title: 'Polymetric Dilla Groove',

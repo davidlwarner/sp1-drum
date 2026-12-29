@@ -7,14 +7,15 @@ on:
     paths:
       - "site/**"
       - ".github/workflows/pages.yml"
+  workflow_run:
+    workflows: ["Release"]
+    types: [completed]
   release:
     types: [published, edited]
   workflow_dispatch:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
   group: pages
@@ -23,10 +24,15 @@ concurrency:
 jobs:
   build:
     name: Bake Release Manifest & Package site/
+    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - name: Checkout default branch
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch || 'main' }}
 
       - name: Bake latest GitHub Release & SHA-256 digests into site/data/release.json
         env:
@@ -37,11 +43,10 @@ jobs:
           import datetime
           import json
           import os
+          import re
           import subprocess
-          import urllib.request
 
           repo = os.environ["REPO_NAME"]
-          token = os.environ["GH_TOKEN"]
 
           manifest = {
               "repo": repo,
@@ -78,25 +83,28 @@ jobs:
 
               for asset in raw_assets:
                   name = asset.get("name", "")
-                  if name.endswith(".sha256"):
-                      api_url = asset.get("url")
-                      if api_url:
-                          req = urllib.request.Request(
-                              api_url,
-                              headers={
-                                  "Authorization": f"Bearer {token}",
-                                  "Accept": "application/octet-stream",
-                              },
-                          )
-                          try:
-                              with urllib.request.urlopen(req, timeout=20) as resp:
-                                  content = resp.read().decode("utf-8", errors="ignore").strip()
-                              digest = content.split()[0] if content else ""
-                              if len(digest) == 64:
-                                  target_bin = name[: -len(".sha256")]
-                                  sha_map[target_bin] = digest
-                          except Exception as exc:
-                              print(f"Warning: failed to read checksum asset {name}: {exc}")
+                  asset_id = asset.get("id")
+                  if name.endswith(".sha256") and asset_id:
+                      try:
+                          # Use gh api so Authorization is never forwarded to redirected blob storage hosts.
+                          content = subprocess.check_output(
+                              [
+                                  "gh",
+                                  "api",
+                                  "-H",
+                                  "Accept: application/octet-stream",
+                                  f"repos/{repo}/releases/assets/{asset_id}",
+                              ],
+                              text=True,
+                          ).strip()
+                          digest = content.split()[0] if content else ""
+                          if re.fullmatch(r"[0-9a-fA-F]{64}", digest):
+                              target_bin = name[: -len(".sha256")]
+                              sha_map[target_bin] = digest.lower()
+                          else:
+                              print(f"Warning: invalid SHA-256 format in {name}")
+                      except Exception as exc:
+                          print(f"Warning: failed to read checksum asset {name}: {exc}")
 
               for asset in raw_assets:
                   name = asset.get("name", "")
@@ -117,9 +125,6 @@ jobs:
           print(f"Wrote {out_path} (release={manifest['release']['tag'] if manifest['release'] else 'none'})")
           PY
 
-      - name: Setup Pages
-        uses: actions/configure-pages@v5
-
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
@@ -132,6 +137,10 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-24.04
     needs: build
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
     steps:
       - name: Deploy to GitHub Pages
         id: deployment

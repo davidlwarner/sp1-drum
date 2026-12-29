@@ -1,61 +1,87 @@
 /**
- * Interactive Bjorklund Euclidean Rhythm Visualizer — matches src/core/euclid.c.
+ * Interactive Bjorklund Euclidean Rhythm Visualizer — matches src/core/euclid.c bit-for-bit.
  * Displays circular polygon geometry, linear step grid, and Mod-16 BASE2_COUNTER LEDs.
  */
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
 /**
+ * Exact port of sp1_euclid_compute_mask() from src/core/euclid.c.
+ * Returns a uint32 bitmask where bit i (0-indexed) represents step i.
+ */
+export function computeEuclideanMask(pulses, steps, rotation = 0) {
+  const n = Math.max(1, Math.min(32, Math.round(steps)));
+  const k = Math.max(0, Math.min(n, Math.round(pulses)));
+
+  if (k === 0) return 0;
+  const fullMask = n >= 32 ? 0xffffffff : ((1 << n) - 1) >>> 0;
+  if (k === n) return fullMask;
+
+  const seq = new Uint32Array(32);
+  const len = new Uint8Array(32);
+
+  for (let i = 0; i < k; i += 1) {
+    seq[i] = 1;
+    len[i] = 1;
+  }
+  for (let i = k; i < n; i += 1) {
+    seq[i] = 0;
+    len[i] = 1;
+  }
+
+  let headCount = k;
+  let remCount = n - k;
+
+  while (remCount > 1) {
+    const pairs = headCount < remCount ? headCount : remCount;
+
+    for (let i = 0; i < pairs; i += 1) {
+      seq[i] = (seq[i] | ((seq[headCount + i] << len[i]) >>> 0)) >>> 0;
+      len[i] = len[i] + len[headCount + i];
+    }
+
+    if (remCount > headCount) {
+      const leftover = remCount - headCount;
+      for (let i = 0; i < leftover; i += 1) {
+        seq[headCount + i] = seq[headCount + pairs + i];
+        len[headCount + i] = len[headCount + pairs + i];
+      }
+      remCount = leftover;
+    } else {
+      const newRem = headCount - remCount;
+      headCount = remCount;
+      remCount = newRem;
+    }
+  }
+
+  let mask = 0;
+  let pos = 0;
+  const totalGroups = headCount + remCount;
+  for (let i = 0; i < totalGroups; i += 1) {
+    mask = (mask | ((seq[i] << pos) >>> 0)) >>> 0;
+    pos += len[i];
+  }
+
+  const r = ((Math.round(rotation) % n) + n) % n;
+  if (r !== 0) {
+    mask = (((mask << r) | (mask >>> (n - r))) & fullMask) >>> 0;
+  }
+
+  return mask;
+}
+
+/**
  * Deterministic integer Bjorklund Euclidean rhythm generator E(k, n, rot).
+ * Matches sp1_euclid_compute_mask() in src/core/euclid.c bit-for-bit.
  */
 export function generateEuclidean(hits, steps, rotation = 0) {
   const n = Math.max(1, Math.min(32, Math.round(steps)));
-  const k = Math.max(0, Math.min(n, Math.round(hits)));
-  const rot = ((Math.round(rotation) % n) + n) % n;
-
-  if (k === 0) return new Array(n).fill(false);
-  if (k === n) return new Array(n).fill(true);
-
-  let pattern = [];
-  let counts = [];
-  let remainders = [k];
-  let divisor = n - k;
-  let level = 0;
-
-  while (true) {
-    counts.push(Math.floor(divisor / remainders[level]));
-    remainders.push(divisor % remainders[level]);
-    divisor = remainders[level];
-    level += 1;
-    if (remainders[level] <= 1) break;
+  const mask = computeEuclideanMask(hits, n, rotation);
+  const pattern = new Array(n);
+  for (let i = 0; i < n; i += 1) {
+    pattern[i] = ((mask >>> i) & 1) === 1;
   }
-  counts.push(divisor);
-
-  const build = (lvl) => {
-    if (lvl === -1) {
-      pattern.push(false);
-    } else if (lvl === -2) {
-      pattern.push(true);
-    } else {
-      for (let i = 0; i < counts[lvl]; i += 1) {
-        build(lvl - 1);
-      }
-      if (remainders[lvl] !== 0) {
-        build(lvl - 2);
-      }
-    }
-  };
-
-  build(level);
-
-  // Align first hit to step 0 before applying rotation
-  const firstHit = pattern.indexOf(true);
-  if (firstHit > 0) {
-    pattern = pattern.slice(firstHit).concat(pattern.slice(0, firstHit));
-  }
-
-  if (rot === 0) return pattern;
-  return pattern.map((_, idx) => pattern[(idx - rot + n) % n]);
+  return pattern;
 }
 
 const PRESETS = [
@@ -145,7 +171,6 @@ export function initEuclidWidget(root) {
 
     const pattern = generateEuclidean(state.k, state.n, state.rot);
 
-    // Draw circular necklace
     svg.innerHTML = '';
     const cx = 90;
     const cy = 90;
@@ -199,7 +224,6 @@ export function initEuclidWidget(root) {
       svg.appendChild(c);
     });
 
-    // Draw linear step strip
     stepsEl.innerHTML = '';
     pattern.forEach((isHit, idx) => {
       const cell = document.createElement('span');
@@ -208,7 +232,6 @@ export function initEuclidWidget(root) {
       stepsEl.appendChild(cell);
     });
 
-    // Draw Mod-16 4-bit binary Track LED preview
     const mod = state.k & 0x0f;
     const bin = mod.toString(2).padStart(4, '0');
     modLabel.textContent = `k = ${state.k} (mod 16 = ${bin})`;
