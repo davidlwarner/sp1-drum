@@ -35,7 +35,7 @@ USBD_DEVICE_DEFINE(sp_usbd,
 
 USBD_DESC_LANG_DEFINE(sp_lang);
 USBD_DESC_MANUFACTURER_DEFINE(sp_mfr, "Teenage Engineering");
-USBD_DESC_PRODUCT_DEFINE(sp_product, "SP-1 MIDI Controller");
+USBD_DESC_PRODUCT_DEFINE(sp_product, "Takt");
 USBD_DESC_CONFIG_DEFINE(sp_fs_cfg, "FS Configuration");
 
 USBD_CONFIGURATION_DEFINE(sp_fs_config, 0, 125, &sp_fs_cfg);
@@ -320,7 +320,7 @@ INPUT_CALLBACK_DEFINE(NULL, on_input_event, NULL);
 // ── main ────────────────────────────────────────────────────────
 
 BUILD_ASSERT(!IS_ENABLED(CONFIG_CDC_ACM_SERIAL_INITIALIZE_AT_BOOT),
-             "sp1-drum owns the single composite USBD context; do not pass "
+             "takt owns the single composite USBD context; do not pass "
              "-DSNIPPET=cdc-acm-console (it enables CDC_ACM_SERIAL_INITIALIZE_AT_BOOT "
              "and duplicates cdc_acm_uart0). Build without -DSNIPPET=cdc-acm-console.");
 

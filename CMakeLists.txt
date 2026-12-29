@@ -14,7 +14,7 @@ list(APPEND EXTRA_CONF_FILE "${CMAKE_CURRENT_SOURCE_DIR}/prj_${SP1_APP}.conf")
 set(BOARD_ROOT ${CMAKE_CURRENT_SOURCE_DIR})
 
 find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
-project(stem-player-bsp)
+project(takt)
 
 # ── BSP sources (board support — shared across all variants) ─────
 set(BSP_SOURCES

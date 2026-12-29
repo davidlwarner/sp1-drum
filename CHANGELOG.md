@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to `sp1-drum` are documented in this file.
+All notable changes to `takt` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
@@ -44,5 +44,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Set default boot master volume to medium (`64/127`) across `CS42L42` and `TAS2505`.
   - Eliminated cross-thread races in SPSC snapshot ownership and audio lifecycle, fixed codec attenuation polarity, clamped transient DSP envelopes, and hardened lookahead re-anchoring, clock failover continuity, and MIDI TX ordering.
 
-[Unreleased]: https://github.com/davidlwarner/sp1-drum/compare/v0.1.0-alpha.1...HEAD
-[0.1.0-alpha.1]: https://github.com/davidlwarner/sp1-drum/releases/tag/v0.1.0-alpha.1
+[Unreleased]: https://github.com/davidlwarner/takt/compare/v0.1.0-alpha.1...HEAD
+[0.1.0-alpha.1]: https://github.com/davidlwarner/takt/releases/tag/v0.1.0-alpha.1

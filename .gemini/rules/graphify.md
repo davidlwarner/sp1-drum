@@ -4,7 +4,7 @@ Before running broad `grep`, `rg`, or file-by-file searches across `reference/` 
 
 ## Mandatory Lookup Workflow
 
-1. **Broad architecture & cross-repo orientation:** Read `graphify-out/GRAPH_REPORT.md` to locate communities, god nodes, and cross-repository relationships across `sp1-drum`, `SP-1-dev`, `sp1-tape-looper`, and `Wakes`.
+1. **Broad architecture & cross-repo orientation:** Read `graphify-out/GRAPH_REPORT.md` to locate communities, god nodes, and cross-repository relationships across `takt`, `SP-1-dev`, `sp1-tape-looper`, and `Wakes`.
 2. **Symbol / peripheral / ISR lookup (CLI or MCP):**
    - If the Graphify MCP server is attached (`python -m graphify.serve graphify-out/graph.json` or `graphify-mcp`), query it directly for symbol callers, callees, and shortest paths.
    - Otherwise, use the local `graphify` CLI (`~/.local/bin/graphify` or `graphify` on `PATH`):

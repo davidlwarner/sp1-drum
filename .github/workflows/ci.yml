@@ -377,7 +377,7 @@ jobs:
       - name: Upload firmware artifact (sp1-${{ matrix.app }})
         uses: actions/upload-artifact@v7
         with:
-          name: sp1-${{ matrix.app }}-firmware
+          name: takt-${{ matrix.app }}-firmware
           path: |
             build-${{ matrix.app }}/zephyr/sp1-${{ matrix.app }}.bin
             build-${{ matrix.app }}/zephyr/sp1-${{ matrix.app }}.bin.sha256

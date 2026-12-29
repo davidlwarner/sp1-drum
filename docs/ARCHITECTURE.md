@@ -94,7 +94,7 @@ flowchart LR
 
 ## 5. Memory & Real-Time Cycle Budget (Baseline vs. Measured Production Firmware)
 
-Measured on stock `ericlewis/sp1-midi` vs. complete `sp1-drum` Milestone 4 production firmware built with Zephyr `v4.3.1` + Zephyr SDK `0.17.4` (`-DBOARD=stem_player -DSNIPPET=cdc-acm-console`):
+Measured on stock `ericlewis/sp1-midi` vs. complete `takt` Milestone 4 production firmware built with Zephyr `v4.3.1` + Zephyr SDK `0.17.4` (`-DBOARD=stem_player -DSNIPPET=cdc-acm-console`):
 
 | Component | FLASH (`slot0_partition`: 892 KB) | SRAM (`sram0`: 256 KB) | Notes |
 |---|---:|---:|---|
@@ -103,7 +103,7 @@ Measured on stock `ericlewis/sp1-midi` vs. complete `sp1-drum` Milestone 4 produ
 | `src/dsp/` (4 Voices, 4 Kits, Channel Strips, Dub Siren, LUTs) | ~15 KB | 504 B | `2,312 B` LUTs & kits in `.rodata` Flash; `sp1_drum_synth_t` (`504 B`) in BSS |
 | `src/dsp/` Master Stutter + Tape Dub Delay Buffers | ~5 KB | 49,344 B | `32 KB` circular stereo stutter (`8,192` frames) + `16 KB` `8 kHz` tape pitch-glide dub delay + SVF state |
 | `src/hal/` (I2S0 `K_MEM_SLAB`, Audio Stack, SPSC Queues, DWT Profiler) | ~4 KB | ~13.7 KB | `8 x 768 B` I2S DMA slab (`6,144 B`) + `4,096 B` audio thread stack + `1,536 B` float scratch + `1,048 B` MIDI SPSC queues |
-| **Total Production Firmware (`sp1-drum`)** | **~182 KB (~20.4%)** | **~114 KB (~44.5%)** | **Safely below the `128 KB` (`131,072 B`) CI static SRAM gate (`> 140 KB` SRAM free)** |
+| **Total Production Firmware (`takt`)** | **~182 KB (~20.4%)** | **~114 KB (~44.5%)** | **Safely below the `128 KB` (`131,072 B`) CI static SRAM gate (`> 140 KB` SRAM free)** |
 
 - **Cortex-M4F Audio Block Cycle Profiling (`DWT->CYCCNT` @ 64 MHz):**
   - **Hard 100% Real-Time Ceiling:** `128,000` cycles per 96-frame (`2.0 ms` @ 48 kHz) stereo block (`1,333.3` cycles/frame).
@@ -115,7 +115,7 @@ Measured on stock `ericlewis/sp1-midi` vs. complete `sp1-drum` Milestone 4 produ
 ## 6. Milestone 1–4 Roadmap Checklist
 
 ### Milestone 0 — Workspace Harness, Rules, Skills, Knowledge Graph & Reference Resources *(Complete)*
-- [x] Configure `origin` (`davidlwarner/sp1-drum`) and `upstream` (`ericlewis/sp1-midi`) git remotes.
+- [x] Configure `origin` (`davidlwarner/takt`) and `upstream` (`ericlewis/sp1-midi`) git remotes.
 - [x] Clone `SP-1-dev`, `sp1-tape-looper`, and `Wakes` into gitignored `reference/`.
 - [x] Install user-space Zephyr `v4.3.1` + SDK `0.17.4` and verify clean stock `sp1-midi` baseline build + FLASH/RAM footprint.
 - [x] Build deterministic AST knowledge graph across repo + `reference/` (`graphify-out/`).

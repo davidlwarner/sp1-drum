@@ -22,16 +22,16 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Download verified sp1-drum firmware artifact
+      - name: Download verified drum firmware artifact
         uses: actions/download-artifact@v8
         with:
-          name: sp1-drum-firmware
+          name: takt-drum-firmware
           path: dist
 
-      - name: Download verified sp1-dub firmware artifact
+      - name: Download verified dub firmware artifact
         uses: actions/download-artifact@v8
         with:
-          name: sp1-dub-firmware
+          name: takt-dub-firmware
           path: dist
 
       - name: Verify firmware SHA-256 checksums
@@ -67,7 +67,7 @@ jobs:
               dist/sp1-dub.bin \
               dist/sp1-dub.bin.sha256 \
               --repo "${GITHUB_REPOSITORY}" \
-              --title "SP-1 Firmware ${TAG} (sp1-drum + sp1-dub)" \
+              --title "Takt ${TAG} (drum + dub)" \
               --generate-notes \
               --verify-tag \
               "${EXTRA_ARGS[@]}"
