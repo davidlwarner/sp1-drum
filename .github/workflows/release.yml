@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   verify:
-    name: Host Tests & Hardened ARM Builds (drum + dub)
+    name: Host Tests & Hardened ARM Builds (All Flavors)
     permissions:
       contents: read
     uses: ./.github/workflows/ci.yml
@@ -22,24 +22,38 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Download verified drum firmware artifact
+      - name: Checkout repository (read flavors.json)
+        uses: actions/checkout@v7
+
+      - name: Download all verified flavor firmware artifacts
         uses: actions/download-artifact@v8
         with:
-          name: takt-drum-firmware
+          pattern: takt-*-firmware
+          merge-multiple: true
           path: dist
 
-      - name: Download verified dub firmware artifact
-        uses: actions/download-artifact@v8
-        with:
-          name: takt-dub-firmware
-          path: dist
-
-      - name: Verify firmware SHA-256 checksums
+      - name: Verify all flavor firmware SHA-256 checksums
         run: |
           set -euo pipefail
           ls -la dist
-          (cd dist && sha256sum -c takt-drum.bin.sha256)
-          (cd dist && sha256sum -c takt-dub.bin.sha256)
+          python3 - <<'PY'
+          import json
+          import os
+          import subprocess
+          import sys
+
+          with open("flavors.json", "r", encoding="utf-8") as f:
+              manifest = json.load(f)
+
+          for fl in manifest["flavors"]:
+              bname = fl["binary_name"]
+              bin_path = os.path.join("dist", f"{bname}.bin")
+              sha_path = os.path.join("dist", f"{bname}.bin.sha256")
+              if not os.path.isfile(bin_path) or not os.path.isfile(sha_path):
+                  sys.exit(f"FAIL: missing release artifact for {bname}")
+              subprocess.check_call(["sha256sum", "-c", f"{bname}.bin.sha256"], cwd="dist")
+              print(f"Verified {bname}.bin")
+          PY
 
       - name: Publish GitHub Release with categorized notes
         env:
@@ -52,22 +66,22 @@ jobs:
             EXTRA_ARGS+=(--prerelease)
           fi
 
+          FLAVOR_SUMMARY=$(python3 -c 'import json; m=json.load(open("flavors.json")); print(" + ".join(fl["binary_name"] for fl in m["flavors"]))')
+          ASSETS=()
+          while IFS= read -r bname; do
+            ASSETS+=("dist/${bname}.bin" "dist/${bname}.bin.sha256")
+          done < <(python3 -c 'import json; m=json.load(open("flavors.json")); [print(fl["binary_name"]) for fl in m["flavors"]]')
+
           if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
             gh release upload "${TAG}" \
-              dist/takt-drum.bin \
-              dist/takt-drum.bin.sha256 \
-              dist/takt-dub.bin \
-              dist/takt-dub.bin.sha256 \
+              "${ASSETS[@]}" \
               --repo "${GITHUB_REPOSITORY}" \
               --clobber
           else
             gh release create "${TAG}" \
-              dist/takt-drum.bin \
-              dist/takt-drum.bin.sha256 \
-              dist/takt-dub.bin \
-              dist/takt-dub.bin.sha256 \
+              "${ASSETS[@]}" \
               --repo "${GITHUB_REPOSITORY}" \
-              --title "Takt ${TAG} (takt-drum + takt-dub)" \
+              --title "Takt ${TAG} (${FLAVOR_SUMMARY})" \
               --generate-notes \
               --verify-tag \
               "${EXTRA_ARGS[@]}"

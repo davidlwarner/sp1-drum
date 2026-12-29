@@ -1,6 +1,8 @@
 #include "dsp/drum_voices.h"
 #include "dsp/dub_delay.h"
 #include "dsp/dub_voices.h"
+#include "dsp/hiphop_fx.h"
+#include "dsp/hiphop_voices.h"
 #include "dsp/master_fx.h"
 #include "hal/sp1_hal.h"
 
@@ -11,11 +13,15 @@ int main() {
     static sp1_master_fx_t fx{};
     static sp1_dub_synth_t dub_synth{};
     static sp1_dub_delay_t dub_dly{};
+    static sp1_hh_synth_t hh_synth{};
+    static sp1_hh_fx_t hh_fx{};
 
     sp1_drum_voices_init(&synth);
     sp1_master_fx_init(&fx);
     sp1_dub_voices_init(&dub_synth);
     sp1_dub_delay_init(&dub_dly);
+    sp1_hh_voices_init(&hh_synth);
+    sp1_hh_fx_init(&hh_fx);
 
     sp1_drum_voices_set_snare_morph(&synth, 0.25f);
     sp1_drum_voices_set_hat_decay(&synth, 0.50f);
@@ -65,6 +71,12 @@ int main() {
         nullptr, nullptr, nullptr, SP1_AUDIO_BLOCK_FRAMES);
     sp1_dub_delay_process_block(
         &dub_dly, 6000U, main_l, main_r, send_l, send_r,
+        nullptr, nullptr, nullptr, nullptr, nullptr, pcm, SP1_AUDIO_BLOCK_FRAMES);
+    sp1_hh_voices_render_block(
+        &hh_synth, &trig, 1U, main_l, main_r, send_l, send_r,
+        nullptr, nullptr, nullptr, SP1_AUDIO_BLOCK_FRAMES);
+    sp1_hh_fx_process_block(
+        &hh_fx, 8000U, main_l, main_r, send_l, send_r,
         nullptr, nullptr, nullptr, nullptr, nullptr, pcm, SP1_AUDIO_BLOCK_FRAMES);
 
     bool non_zero = false;

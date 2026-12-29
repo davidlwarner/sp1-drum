@@ -2,6 +2,8 @@
 #include "core/dub_seq.h"
 #include "core/dub_ui_mapper.h"
 #include "core/euclid.h"
+#include "core/hiphop_seq.h"
+#include "core/hiphop_ui_mapper.h"
 #include "core/sequencer.h"
 #include "core/ui_mapper.h"
 #include "hal/sp1_hal.h"
@@ -58,6 +60,17 @@ int main() {
                                     trigs, SP1_SEQ_MAX_BLOCK_TRIGGERS);
     sp1_dub_ui_render_leds(&dub_ui, &dub_seq, &leds);
     sp1_dub_seq_stop(&dub_seq);
+
+    /* Also verify takt-hiphop core headers compile and run cleanly from C++17 */
+    sp1_hh_seq_t hh_seq{};
+    sp1_hh_ui_mapper_t hh_ui{};
+    sp1_hh_seq_init(&hh_seq);
+    sp1_hh_ui_init(&hh_ui);
+    sp1_hh_seq_start(&hh_seq);
+    (void)sp1_hh_seq_process_block(&hh_seq, 0ULL, SP1_AUDIO_BLOCK_FRAMES,
+                                   trigs, SP1_SEQ_MAX_BLOCK_TRIGGERS);
+    sp1_hh_ui_render_leds(&hh_ui, &hh_seq, 20U, &leds);
+    sp1_hh_seq_stop(&hh_seq);
 
     sp1_hal_shutdown();
 

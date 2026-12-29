@@ -3,12 +3,13 @@
 
 /**
  * @file engine_api.h
- * @brief Thin variant-agnostic engine adapter separating takt-drum and takt-dub
+ * @brief Thin variant-agnostic engine adapter separating takt firmware flavors
  *        from app/main.cpp and app/AppStateMachine.cpp (zero #ifdef sprawl).
  *
- * Exactly one implementation file is linked per firmware variant:
- *  - SP1_APP=drum -> src/core/engine_drum.c
- *  - SP1_APP=dub  -> src/core/engine_dub.c
+ * Exactly one implementation file is linked per firmware variant (see flavors.json):
+ *  - SP1_APP=drum   -> src/core/engine_drum.c
+ *  - SP1_APP=dub    -> src/core/engine_dub.c
+ *  - SP1_APP=hiphop -> src/core/engine_hiphop.c
  */
 
 #include <stdbool.h>

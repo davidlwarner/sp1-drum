@@ -132,13 +132,84 @@ jobs:
           print("Fatal-handler crash-loop regression guard: PASS")
           PY
 
+      - name: Flavor Manifest Integrity Gate (flavors.json)
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import sys
+
+          with open("flavors.json", "r", encoding="utf-8") as f:
+              manifest = json.load(f)
+
+          flavors = manifest.get("flavors", [])
+          if not flavors:
+              sys.exit("FAIL: flavors.json contains no flavors")
+
+          ids = [fl["id"] for fl in flavors]
+          if len(ids) != len(set(ids)):
+              sys.exit(f"FAIL: duplicate flavor ids in flavors.json: {ids}")
+          if manifest.get("default") not in ids:
+              sys.exit(f"FAIL: default flavor '{manifest.get('default')}' not in {ids}")
+
+          with open("site/data/flavors.js", "r", encoding="utf-8") as f:
+              site_reg = f.read()
+
+          for fl in flavors:
+              fid = fl["id"]
+              bname = fl["binary_name"]
+              kconf = fl["kconfig_overlay"]
+              if bname != f"takt-{fid}":
+                  sys.exit(f"FAIL: binary_name '{bname}' does not match 'takt-{fid}'")
+              if not os.path.isfile(kconf):
+                  sys.exit(f"FAIL: missing kconfig_overlay '{kconf}'")
+              with open(kconf, "r", encoding="utf-8") as kf:
+                  if f'CONFIG_KERNEL_BIN_NAME="{bname}"' not in kf.read():
+                      sys.exit(f"FAIL: {kconf} missing CONFIG_KERNEL_BIN_NAME=\"{bname}\"")
+              for src in fl["core_sources"] + fl["dsp_sources"]:
+                  if not os.path.isfile(src):
+                      sys.exit(f"FAIL: missing source '{src}' declared for flavor '{fid}'")
+              site_mod = f"site/data/flavor-{fid}.js"
+              if not os.path.isfile(site_mod):
+                  sys.exit(f"FAIL: missing site flavor module '{site_mod}'")
+              if f"flavor-{fid}.js" not in site_reg:
+                  sys.exit(f"FAIL: site/data/flavors.js does not import 'flavor-{fid}.js'")
+
+          print(f"Flavor manifest integrity gate PASS ({len(flavors)} flavors: {', '.join(ids)})")
+          PY
+
+  discover-flavors:
+    name: Discover Firmware Flavors (flavors.json)
+    runs-on: ubuntu-24.04
+    outputs:
+      apps: ${{ steps.parse.outputs.apps }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Parse flavors.json
+        id: parse
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          with open("flavors.json", "r", encoding="utf-8") as f:
+              manifest = json.load(f)
+          apps = [fl["id"] for fl in manifest["flavors"]]
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"apps={json.dumps(apps)}\n")
+          print("Discovered flavors:", apps)
+          PY
+
   arm-firmware:
     name: ARM Firmware (takt-${{ matrix.app }}) & Anti-Brick Gate
+    needs: [discover-flavors]
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
-        app: [drum, dub]
+        app: ${{ fromJson(needs.discover-flavors.outputs.apps) }}
     env:
       SP1_APP: ${{ matrix.app }}
       ZEPHYR_VERSION: v4.3.1
