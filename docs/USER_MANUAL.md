@@ -28,8 +28,8 @@ The SP-1 has **no screen**. Every musical gesture is organized around **5 dedica
   - **Hold While Playing (`>= 200 ms` or `Function + T1–T4 / F1–F4`):** Suppresses power-off and fires the DS71-inspired **Dub Siren**, with `T1–T4` triggering 4 classic LFO waveforms, `F1–F4` sculpting Tune, LFO Rate, Filter Sweep, and Decay + Dub Echo Throw, and `RWD / FWD` toggling Sweep-to-Tune and LFO Tempo-Sync!
   - **Hold While Stopped (`3.0 s`):** Graceful hardware power-off into nRF52840 `SYSTEM_OFF` (`1.5 s` pocket-safe hold wakes on battery).
 
-### Anti-Clobber Fader Latching (`16-LSB` Pickup)
-Whenever you switch modes via `Function`, press or release `T1–T4` in Modes 1–3 & 5, load a kit preset, or release the Dub Siren, `takt` latches all 4 faders (`SP1_UI_FADER_ENGAGE_DELTA = 16` raw counts). Parked sliders never overwrite parameters on the new layer until you deliberately move them. *(Exception: in **Mode 4 Performance**, holding `T1–T4` for momentary stutters keeps `F1–F4` live so you can sweep the DJ Filter and Tape Delay simultaneously over ratchets.)*
+### Anti-Clobber Fader Latching (`64-LSB` / `~1.6%` Pickup)
+Whenever you switch modes via `Function`, press or release `T1–T4` in Modes 1–3 & 5, load a kit preset, or release the Dub Siren, `takt` latches all 4 faders (`SP1_UI_FADER_ENGAGE_DELTA = 64` raw counts, `~1.6%` of the `4080` SAADC range). Parked sliders never overwrite parameters on the new layer until you deliberately move them. *(Exception: in **Mode 4 Performance**, holding `T1–T4` for momentary stutters keeps `F1–F4` live so you can sweep the DJ Filter and Tape Delay simultaneously over ratchets.)*
 
 ---
 

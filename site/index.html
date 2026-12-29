@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>takt — Standalone Euclidean &amp; Dub Techno Firmware for the SP-1</title>
+  <meta
+    name="description"
+    content="Open-source standalone firmware turning the Teenage Engineering Stem Player (SP-1) into a 48 kHz Euclidean drum machine + 303 acid bass (takt-drum) or a 4-line tape delay dub techno console (takt-dub)."
+  />
+  <link
+    rel="icon"
+    type="image/svg+xml"
+    href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23181816'/%3E%3Ccircle cx='8' cy='16' r='3' fill='%23ff642e'/%3E%3Ccircle cx='14' cy='16' r='2.3' fill='%2376736b'/%3E%3Ccircle cx='20' cy='16' r='2.3' fill='%2376736b'/%3E%3Ccircle cx='26' cy='16' r='2.3' fill='%2376736b'/%3E%3C/svg%3E"
+  />
+
+  <!-- Zero-flash theme boot respecting prefers-color-scheme + persisted choice -->
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem('takt-theme');
+        var theme = saved || (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+        document.documentElement.dataset.theme = theme;
+      } catch (e) {
+        document.documentElement.dataset.theme = 'light';
+      }
+    })();
+  </script>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap"
+    rel="stylesheet"
+  />
+
+  <link rel="stylesheet" href="styles/tokens.css" />
+  <link rel="stylesheet" href="styles/main.css" />
+  <link rel="stylesheet" href="styles/print.css" media="print" />
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="#top" aria-label="takt home">
+        <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+        <span class="mono">takt</span>
+        <span class="brand-sub">SP-1 Firmware</span>
+      </a>
+
+      <nav class="site-nav" aria-label="Primary navigation">
+        <a href="#flavors">Flavors</a>
+        <a href="#fundamentals">Fundamentals</a>
+        <a href="#drum">Manuals</a>
+        <a href="#flash">Flash</a>
+        <a href="#credits">Credits</a>
+      </nav>
+
+      <div class="header-actions">
+        <button type="button" id="theme-toggle" class="icon-btn" aria-label="Toggle color theme">☾ Dark</button>
+        <a class="icon-btn" href="https://github.com/davidlwarner/takt" target="_blank" rel="noopener">GitHub ↗</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <!-- Hero -->
+    <section class="hero">
+      <div class="container hero-grid">
+        <div>
+          <h1>Standalone Euclidean drums, 303 acid &amp; dub techno for the SP-1.</h1>
+          <p class="hero-copy">
+            <strong>takt</strong> is open-source, zero-heap C11 firmware that turns the unreleased
+            <strong>Teenage Engineering Stem Player (SP-1)</strong> into a tactile, screenless 48 kHz synthesizer and
+            sequencer—available in two purpose-built firmware flavors you can flash right from Chrome or Edge.
+          </p>
+          <div class="hero-actions">
+            <a class="btn btn-primary" href="#flavors">Choose a Flavor &amp; Download</a>
+            <a class="btn" href="#flash">Flashing Guide (Solderless)</a>
+            <a class="btn" href="#drum">Interactive Manuals</a>
+          </div>
+        </div>
+
+        <aside class="spec-sheet" aria-label="Hardware specifications">
+          <div class="spec-sheet-head">
+            <span>Hardware Target · SP-1</span>
+            <span class="spec-status">Early Alpha · MIT</span>
+          </div>
+          <dl class="spec-rows">
+            <div class="spec-row"><dt>SoC</dt><dd>nRF52840 · 64 MHz M4F</dd></div>
+            <div class="spec-row"><dt>Audio</dt><dd>48 kHz I2S · CS42L42 + TAS2505</dd></div>
+            <div class="spec-row"><dt>MIDI</dt><dd>USB-C Class-Compliant · 24 PPQN</dd></div>
+            <div class="spec-row"><dt>UI</dt><dd>4 Analog Faders · 8 PWM LEDs</dd></div>
+            <div class="spec-row"><dt>Flash Slot</dt><dd>slot0 @ 0x00020000 (safe)</dd></div>
+          </dl>
+        </aside>
+      </div>
+    </section>
+
+    <!-- 01. Flavors & Downloads -->
+    <section id="flavors" class="section">
+      <div class="container">
+        <div class="section-header">
+          <div>
+            <span class="section-index">01 / Firmware Flavors &amp; Builds</span>
+            <h2 class="section-title">Two distinct instruments. Same SP-1 hardware.</h2>
+            <p class="section-lead">
+              Both builds share the verified nRF52840 HAL, 48 kHz stereo audio path, and anti-brick bootloader
+              contract. Listen to real previews rendered straight from the C11 DSP engines and flash whichever fits your session.
+            </p>
+          </div>
+        </div>
+
+        <div id="release-status-bar" class="release-bar" aria-live="polite"></div>
+        <div id="flavor-cards-grid" class="flavor-grid"></div>
+      </div>
+    </section>
+
+    <!-- 02. Shared SP-1 & Takt Fundamentals -->
+    <section id="fundamentals" class="section">
+      <div class="container">
+        <div class="section-header">
+          <div>
+            <span class="section-index">02 / Shared Fundamentals</span>
+            <h2 class="section-title">Learn the SP-1 language once. Play every flavor.</h2>
+            <p class="section-lead">
+              The SP-1 has no screen. Both <code class="mono">takt-drum</code> and <code class="mono">takt-dub</code>
+              share the same Bjorklund Euclidean sequencer foundation, anti-clobber fader pickup, standalone transport/volume
+              rules, and Dual 4-LED meter system.
+            </p>
+          </div>
+        </div>
+
+        <div class="fundamentals-grid">
+          <div class="panel">
+            <h3 class="panel-title">Interactive Euclidean Rhythm Explorer</h3>
+            <p class="panel-sub">
+              Bjorklund’s algorithm <code class="mono">E(k, n, rot)</code> spaces <strong>k</strong> hits as evenly as
+              possible across <strong>n</strong> steps (1–32), unlocking classic grooves and shifting polymeters with a single fader.
+            </p>
+            <div id="euclid-widget-root"></div>
+          </div>
+
+          <div class="panel">
+            <h3 class="panel-title">Global Hardware Rules</h3>
+            <p class="panel-sub">
+              These controls behave identically across every mode and every takt flavor so muscle memory never breaks.
+            </p>
+            <div id="global-rules-list" class="rules-list"></div>
+            <div class="pickup-callout">
+              <strong>Anti-Clobber Fader Pickup (~1.6% / 64 LSB):</strong> Switching modes, releasing a held Track button,
+              or loading a kit latches all four analog sliders. Parked faders never overwrite the new layer until you deliberately move them.
+            </div>
+          </div>
+        </div>
+
+        <div class="led-decoder-grid">
+          <div class="panel">
+            <h3 class="panel-title">4 Side LEDs — 5-Level Priority Stack</h3>
+            <p class="panel-sub">
+              The four vertical Side LEDs between <kbd class="kbd">Play</kbd> and <kbd class="kbd">Function ••</kbd>
+              dynamically surface volume, mode changes, beat clock, and battery without locking into a static display.
+            </p>
+            <ol id="side-led-priority" class="priority-list"></ol>
+          </div>
+
+          <div class="panel">
+            <h3 class="panel-title">4 Track LEDs — Interactive Meter Decoder</h3>
+            <p class="panel-sub">
+              Move a fader (600 ms hold) or tap <kbd class="kbd">RWD / FWD</kbd> (900 ms hold) and the four Track LEDs
+              temporarily display one of four standardized parameter meters before returning to live triggers or echo energy.
+            </p>
+            <div id="meter-demo-tabs" class="meter-demo-tabs"></div>
+            <div class="meter-preview-box">
+              <div id="meter-demo-leds" class="meter-leds-row"></div>
+              <label class="meter-slider-wrap">
+                <span>Simulate</span>
+                <input id="meter-demo-slider" type="range" min="0" max="100" value="62" />
+                <span id="meter-demo-val" class="mono">62%</span>
+              </label>
+            </div>
+            <p id="meter-demo-desc" class="panel-sub" style="margin:0;"></p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 03. Per-Flavor Interactive Manuals -->
+    <section id="manuals" class="section">
+      <span id="drum" class="sr-only" aria-hidden="true"></span>
+      <span id="dub" class="sr-only" aria-hidden="true"></span>
+      <div class="container">
+        <div class="section-header">
+          <div>
+            <span class="section-index">03 / Interactive Hardware Manuals</span>
+            <h2 class="section-title">Complete 5-Mode Reference</h2>
+            <p class="section-lead">
+              Switch flavors below, pick a mode, and hover or click any gesture row to illuminate the exact buttons,
+              faders, and Dual 4-LED meters on the SP-1 faceplate.
+            </p>
+          </div>
+        </div>
+
+        <div class="manual-toolbar">
+          <div id="flavor-switcher" class="flavor-switcher" role="tablist" aria-label="Select firmware flavor manual"></div>
+          <button type="button" id="print-sheet-btn" class="btn btn-sm">
+            ⎙ Print 1-Page Pocket Sheet
+          </button>
+        </div>
+
+        <div class="manual-workspace">
+          <aside class="faceplate-column" aria-label="Interactive SP-1 faceplate">
+            <div class="faceplate-card">
+              <div class="faceplate-head">
+                <span>Live Hardware Map</span>
+                <span id="faceplate-mode-pill" class="faceplate-mode-pill">MODE 1</span>
+              </div>
+              <div id="sp1-faceplate-svg" class="faceplate-svg-wrap"></div>
+              <div id="faceplate-caption" class="faceplate-caption">
+                Hover or click any gesture row to highlight buttons, faders &amp; LEDs.
+              </div>
+              <p class="faceplate-hint">Tip: click buttons or faders on the SP-1 diagram to jump to their control.</p>
+            </div>
+          </aside>
+
+          <div>
+            <div id="mode-tabs" class="mode-tabs" role="tablist" aria-label="Mode selector"></div>
+            <div id="mode-panel"></div>
+            <div id="flavor-deep-dive"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 04. Flashing Guide -->
+    <section id="flash" class="section">
+      <div class="container">
+        <div class="section-header">
+          <div>
+            <span class="section-index">04 / Web Serial Flashing Guide</span>
+            <h2 class="section-title">Flash your SP-1 with solderless.engineering</h2>
+            <p class="section-lead">
+              No soldering, no SWD programmer, and no local toolchain required. Load either flavor in under a minute
+              using your browser’s Web Serial API and the community Firmware Utility.
+            </p>
+          </div>
+          <a class="btn btn-primary" href="https://solderless.engineering/" target="_blank" rel="noopener">
+            Open solderless.engineering ↗
+          </a>
+        </div>
+
+        <div id="flash-preflight" class="preflight-grid"></div>
+
+        <div class="flash-layout">
+          <ol id="flash-steps" class="steps-list"></ol>
+
+          <aside class="safety-card">
+            <h3>CI Anti-Brick &amp; Memory Safety Gates</h3>
+            <p class="safety-lead">
+              Every single commit and release binary passes automated binary audits before it can be uploaded:
+            </p>
+            <div id="anti-brick-gates" class="gate-list"></div>
+
+            <details class="verify-details">
+              <summary>Verify .bin SHA-256 checksum before flashing</summary>
+              <div class="verify-body">
+                <pre># macOS / Linux
+sha256sum -c takt-drum.bin.sha256
+# or: shasum -a 256 takt-drum.bin
+
+# Windows PowerShell
+Get-FileHash .\takt-drum.bin -Algorithm SHA256</pre>
+              </div>
+            </details>
+          </aside>
+        </div>
+      </div>
+    </section>
+
+    <!-- 05. Open-Source Credits -->
+    <section id="credits" class="section">
+      <div class="container">
+        <div class="section-header">
+          <div>
+            <span class="section-index">05 / Open-Source Attribution &amp; Thanks</span>
+            <h2 class="section-title">Standing on the shoulders of the SP-1 community.</h2>
+            <p class="section-lead">
+              <code class="mono">takt</code> exists because generous hardware hackers, firmware authors, and DSP
+              researchers documented and shared their work in the open.
+            </p>
+          </div>
+        </div>
+
+        <div id="credits-grid" class="credits-grid"></div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div>
+        <strong class="mono" style="color:var(--ink-primary)">takt</strong> · MIT License · Community firmware unaffiliated with Teenage Engineering.
+      </div>
+      <div class="footer-links">
+        <a href="https://github.com/davidlwarner/takt" target="_blank" rel="noopener">Repository</a>
+        <a href="https://github.com/davidlwarner/takt/releases" target="_blank" rel="noopener">Releases</a>
+        <a href="https://github.com/davidlwarner/takt/blob/main/CHANGELOG.md" target="_blank" rel="noopener">Changelog</a>
+        <a href="https://github.com/davidlwarner/takt/blob/main/ATTRIBUTION.md" target="_blank" rel="noopener">Attribution</a>
+        <a href="https://solderless.engineering/" target="_blank" rel="noopener">solderless.engineering</a>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Populated dynamically for @media print 1-page pocket cheat sheet -->
+  <section id="print-sheet" aria-hidden="true"></section>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
