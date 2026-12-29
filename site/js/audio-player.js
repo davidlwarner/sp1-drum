@@ -6,6 +6,15 @@
 
 let activeAudio = null;
 
+function esc(str) {
+  return String(str)
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}
+
 function formatTime(sec) {
   if (!Number.isFinite(sec) || sec < 0) return '0:00';
   const m = Math.floor(sec / 60);
@@ -22,21 +31,21 @@ export function createAudioPlayer(demo) {
   audio.preload = 'metadata';
 
   wrap.innerHTML = `
-    <button type="button" class="audio-play-btn" aria-label="Play ${demo.title}">
+    <button type="button" class="audio-play-btn" aria-label="Play ${esc(demo.title)}">
       <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
         <polygon points="2,1 11,6 2,11"></polygon>
       </svg>
     </button>
     <div class="audio-meta">
       <div class="audio-title-row">
-        <span class="audio-title">${demo.title}</span>
+        <span class="audio-title">${esc(demo.title)}</span>
       </div>
-      <div class="audio-sub">${demo.subtitle}</div>
-      <div class="audio-progress" role="slider" aria-label="Seek ${demo.title}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" tabindex="0">
+      <div class="audio-sub">${esc(demo.subtitle)}</div>
+      <div class="audio-progress" role="slider" aria-label="Seek ${esc(demo.title)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" tabindex="0">
         <div class="audio-progress-fill"></div>
       </div>
     </div>
-    <span class="audio-time">${demo.duration}</span>
+    <span class="audio-time">${esc(demo.duration)}</span>
   `;
 
   const btn = wrap.querySelector('.audio-play-btn');

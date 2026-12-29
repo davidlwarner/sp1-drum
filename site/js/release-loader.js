@@ -92,6 +92,19 @@ function writeCachedLive(data) {
   }
 }
 
+function shouldUseCandidate(baked, candidate) {
+  if (!candidate || !candidate.release) return false;
+  if (!baked || !baked.release) return true;
+  if (candidate.release.tag === baked.release.tag) return true;
+
+  const candTs = Date.parse(candidate.release.published_at || '');
+  const bakedTs = Date.parse(baked.release.published_at || '');
+  if (Number.isFinite(candTs) && Number.isFinite(bakedTs)) {
+    return candTs > bakedTs;
+  }
+  return Number.isFinite(candTs) && !Number.isFinite(bakedTs);
+}
+
 export async function loadReleaseManifest(onUpdate) {
   let baked = FALLBACK_MANIFEST;
 
@@ -108,7 +121,7 @@ export async function loadReleaseManifest(onUpdate) {
 
   const cached = readCachedLive();
   if (cached) {
-    if (cached.release) {
+    if (shouldUseCandidate(baked, cached)) {
       onUpdate(mergeBakedDigests(baked, cached));
     }
     return;
@@ -133,7 +146,9 @@ export async function loadReleaseManifest(onUpdate) {
     if (!live) return;
 
     writeCachedLive(live);
-    onUpdate(mergeBakedDigests(baked, live));
+    if (shouldUseCandidate(baked, live)) {
+      onUpdate(mergeBakedDigests(baked, live));
+    }
   } catch {
     // Silent fallback to baked manifest on network error or rate limit.
   }

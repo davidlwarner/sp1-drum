@@ -370,24 +370,61 @@ function initTrackMeterDecoder() {
 
 /* ── Per-Flavor Interactive Manual + Sticky SP-1 Faceplate ──────────────── */
 
+function bindTablistKeyboard(tablist, onSelectIndex) {
+  if (!tablist || tablist.dataset.kbBound === '1') return;
+  tablist.dataset.kbBound = '1';
+  tablist.addEventListener('keydown', (evt) => {
+    const tabs = Array.from(tablist.querySelectorAll('[role="tab"]'));
+    if (tabs.length === 0) return;
+    const current = tabs.indexOf(document.activeElement);
+    if (current < 0) return;
+
+    let next = null;
+    if (evt.key === 'ArrowRight') next = (current + 1) % tabs.length;
+    else if (evt.key === 'ArrowLeft') next = (current - 1 + tabs.length) % tabs.length;
+    else if (evt.key === 'Home') next = 0;
+    else if (evt.key === 'End') next = tabs.length - 1;
+
+    if (next !== null) {
+      evt.preventDefault();
+      onSelectIndex(next);
+      const updatedTabs = tablist.querySelectorAll('[role="tab"]');
+      if (updatedTabs[next]) updatedTabs[next].focus();
+    }
+  });
+}
+
 function renderFlavorSwitcher() {
   const switcher = document.getElementById('flavor-switcher');
   if (!switcher) return;
   switcher.innerHTML = '';
 
   FLAVORS.forEach((flavor) => {
+    const isActive = flavor.id === activeFlavorId;
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.setAttribute('role', 'tab');
     btn.id = `tab-flavor-${flavor.id}`;
-    btn.className = `flavor-tab${flavor.id === activeFlavorId ? ' is-active' : ''}`;
-    btn.setAttribute('aria-selected', String(flavor.id === activeFlavorId));
+    btn.className = `flavor-tab${isActive ? ' is-active' : ''}`;
+    btn.setAttribute('aria-selected', String(isActive));
+    btn.setAttribute('aria-controls', 'manuals-content');
+    btn.setAttribute('tabindex', isActive ? '0' : '-1');
     btn.textContent = flavor.name;
     btn.addEventListener('click', () => {
       selectFlavor(flavor.id, { updateHash: true });
     });
     switcher.appendChild(btn);
   });
+
+  bindTablistKeyboard(switcher, (idx) => {
+    const target = FLAVORS[idx];
+    if (target) selectFlavor(target.id, { updateHash: true });
+  });
+
+  const manualsContent = document.getElementById('manuals-content');
+  if (manualsContent) {
+    manualsContent.setAttribute('aria-labelledby', `tab-flavor-${activeFlavorId}`);
+  }
 }
 
 function updateFaceplateFromHighlight(mode, hl) {
@@ -431,19 +468,26 @@ function renderManualContent() {
   const modeTabsEl = document.getElementById('mode-tabs');
   modeTabsEl.innerHTML = '';
   flavor.modes.forEach((m, idx) => {
+    const isActive = idx === activeModeIndex;
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.setAttribute('role', 'tab');
     btn.id = `tab-mode-${flavor.id}-${m.number}`;
-    btn.setAttribute('aria-selected', String(idx === activeModeIndex));
+    btn.setAttribute('aria-selected', String(isActive));
     btn.setAttribute('aria-controls', 'mode-panel');
-    btn.className = `mode-tab${idx === activeModeIndex ? ' is-active' : ''}`;
+    btn.setAttribute('tabindex', isActive ? '0' : '-1');
+    btn.className = `mode-tab${isActive ? ' is-active' : ''}`;
     btn.innerHTML = `<span class="mode-tab-num">0${esc(m.number)}</span> ${esc(m.name)}`;
     btn.addEventListener('click', () => {
       activeModeIndex = idx;
       renderManualContent();
     });
     modeTabsEl.appendChild(btn);
+  });
+
+  bindTablistKeyboard(modeTabsEl, (idx) => {
+    activeModeIndex = idx;
+    renderManualContent();
   });
 
   const modePanel = document.getElementById('mode-panel');

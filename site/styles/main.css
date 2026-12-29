@@ -1708,6 +1708,10 @@ input {
 }
 
 @media (max-width: 680px) {
+  :root {
+    --nav-height: 100px;
+  }
+
   .container {
     padding: 0 16px;
   }
