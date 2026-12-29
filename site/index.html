@@ -3,10 +3,10 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>takt — Standalone Euclidean &amp; Dub Techno Firmware for the SP-1</title>
+  <title>takt — Standalone Multi-Flavor Synth &amp; Beatbox Firmware for the SP-1</title>
   <meta
     name="description"
-    content="Open-source standalone firmware turning the Teenage Engineering Stem Player (SP-1) into a 48 kHz Euclidean drum machine + 303 acid bass (takt-drum) or a 4-line tape delay dub techno console (takt-dub)."
+    content="Open-source standalone firmware turning the Teenage Engineering Stem Player (SP-1) into a 48 kHz Euclidean drum + 303 acid box (takt-drum), 4-line dub techno console (takt-dub), or SP-303/404 lo-fi hip-hop beatbox (takt-hiphop)."
   />
   <link
     rel="icon"
@@ -67,11 +67,11 @@
     <section class="hero">
       <div class="container hero-grid">
         <div>
-          <h1>Standalone Euclidean drums, 303 acid &amp; dub techno for the SP-1.</h1>
+          <h1>Standalone Euclidean drums, dub techno &amp; lo-fi hip-hop for the SP-1.</h1>
           <p class="hero-copy">
             <strong>takt</strong> is open-source, zero-heap C11 firmware that turns the unreleased
             <strong>Teenage Engineering Stem Player (SP-1)</strong> into a tactile, screenless 48 kHz synthesizer and
-            sequencer—available in two purpose-built firmware flavors you can flash right from Chrome or Edge.
+            sequencer—shipping in purpose-built firmware flavors you can flash right from Chrome or Edge.
           </p>
           <div class="hero-actions">
             <a class="btn btn-primary" href="#flavors">Choose a Flavor &amp; Download</a>
@@ -102,9 +102,9 @@
         <div class="section-header">
           <div>
             <span class="section-index">01 / Firmware Flavors &amp; Builds</span>
-            <h2 class="section-title">Two distinct instruments. Same SP-1 hardware.</h2>
+            <h2 class="section-title">Distinct instruments. Same SP-1 hardware.</h2>
             <p class="section-lead">
-              Both builds share the verified nRF52840 HAL, 48 kHz stereo audio path, and anti-brick bootloader
+              Every flavor shares the verified nRF52840 HAL, 48 kHz stereo audio path, and anti-brick bootloader
               contract. Listen to real previews rendered straight from the C11 DSP engines and flash whichever fits your session.
             </p>
           </div>
@@ -123,9 +123,9 @@
             <span class="section-index">02 / Shared Fundamentals</span>
             <h2 class="section-title">Learn the SP-1 language once. Play every flavor.</h2>
             <p class="section-lead">
-              The SP-1 has no screen. Both <code class="mono">takt-drum</code> and <code class="mono">takt-dub</code>
-              share the same Bjorklund Euclidean sequencer foundation, anti-clobber fader pickup, standalone transport/volume
-              rules, and Dual 4-LED meter system.
+              The SP-1 has no screen. Every <code class="mono">takt</code> flavor (<code class="mono">takt-drum</code>,
+              <code class="mono">takt-dub</code>, <code class="mono">takt-hiphop</code>) shares the same Bjorklund
+              Euclidean timing core, anti-clobber fader pickup, standalone transport/volume rules, and Dual 4-LED meter system.
             </p>
           </div>
         </div>
@@ -188,6 +188,7 @@
     <section id="manuals" class="section">
       <span id="drum" class="sr-only" aria-hidden="true"></span>
       <span id="dub" class="sr-only" aria-hidden="true"></span>
+      <span id="hiphop" class="sr-only" aria-hidden="true"></span>
       <div class="container">
         <div class="section-header">
           <div>

@@ -39,6 +39,8 @@
   --accent-soft: rgba(184, 55, 10, 0.11);
   --accent-amber: #9a5d04;
   --accent-amber-soft: rgba(154, 93, 4, 0.13);
+  --accent-plum: #7d2e74;
+  --accent-plum-soft: rgba(125, 46, 116, 0.12);
   --status-ok: #17693f;
   --status-ok-soft: rgba(23, 105, 63, 0.11);
   --status-warn: #8f4704;
@@ -99,6 +101,8 @@
   --accent-soft: rgba(255, 112, 61, 0.15);
   --accent-amber: #f5a623;
   --accent-amber-soft: rgba(245, 166, 35, 0.14);
+  --accent-plum: #e08bd6;
+  --accent-plum-soft: rgba(224, 139, 214, 0.15);
   --status-ok: #46c886;
   --status-ok-soft: rgba(70, 200, 134, 0.14);
   --status-warn: #f0a43b;

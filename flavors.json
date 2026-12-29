@@ -1,0 +1,53 @@
+{
+  "default": "drum",
+  "flavors": [
+    {
+      "id": "drum",
+      "binary_name": "takt-drum",
+      "usb_product_name": "Takt Drum",
+      "kconfig_overlay": "prj_drum.conf",
+      "core_sources": [
+        "src/core/bass303_seq.c",
+        "src/core/sequencer.c",
+        "src/core/ui_mapper.c",
+        "src/core/engine_drum.c"
+      ],
+      "dsp_sources": [
+        "src/dsp/drum_voices.c",
+        "src/dsp/master_fx.c"
+      ]
+    },
+    {
+      "id": "dub",
+      "binary_name": "takt-dub",
+      "usb_product_name": "Takt Dub",
+      "kconfig_overlay": "prj_dub.conf",
+      "core_sources": [
+        "src/core/dub_seq.c",
+        "src/core/dub_ui_mapper.c",
+        "src/core/engine_dub.c"
+      ],
+      "dsp_sources": [
+        "src/dsp/drum_voices.c",
+        "src/dsp/dub_voices.c",
+        "src/dsp/dub_delay.c"
+      ]
+    },
+    {
+      "id": "hiphop",
+      "binary_name": "takt-hiphop",
+      "usb_product_name": "Takt Hip-Hop",
+      "kconfig_overlay": "prj_hiphop.conf",
+      "core_sources": [
+        "src/core/hiphop_seq.c",
+        "src/core/hiphop_ui_mapper.c",
+        "src/core/engine_hiphop.c"
+      ],
+      "dsp_sources": [
+        "src/dsp/drum_voices.c",
+        "src/dsp/hiphop_voices.c",
+        "src/dsp/hiphop_fx.c"
+      ]
+    }
+  ]
+}
