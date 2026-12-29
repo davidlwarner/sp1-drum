@@ -1,19 +1,19 @@
-# `sp1-dub` — Dub Techno Firmware User Manual (SP-1)
+# `takt-dub` — Dub Techno Firmware User Manual (SP-1)
 
-`sp1-dub` is a dedicated dub techno firmware variant for the **Teenage Engineering Stem Player (SP-1)** built on the same verified nRF52840 HAL and zero-heap C11 audio engine as `sp1-drum`.
+`takt-dub` is a dedicated dub techno firmware variant for the **Teenage Engineering Stem Player (SP-1)** built on the same verified nRF52840 HAL and zero-heap C11 audio engine as `takt-drum`.
 
-Where `sp1-drum` is a Euclidean drum machine + 303 acid bass synth, **`sp1-dub`** centers on **deep dub chord stabs**, a **root-locked side-chained sub bass**, and a **4-line cross-routable `6 kHz` tape delay matrix (`A–D`)** with live **Dub Moves** under one hand.
+Where `takt-drum` is a Euclidean drum machine + 303 acid bass synth, **`takt-dub`** centers on **deep dub chord stabs**, a **root-locked side-chained sub bass**, and a **4-line cross-routable `6 kHz` tape delay matrix (`A–D`)** with live **Dub Moves** under one hand.
 
 ---
 
-## 1. Flashing `sp1-dub.bin`
+## 1. Flashing `takt-dub.bin`
 
-Both `sp1-drum.bin` and `sp1-dub.bin` are linked into `slot0_partition` at `0x00020000` (`CONFIG_USE_DT_CODE_PARTITION=y`) and never touch the Teenage Engineering recovery bootloader (`0x00000`–`0x1FFFF`).
+Both `takt-drum.bin` and `takt-dub.bin` are linked into `slot0_partition` at `0x00020000` (`CONFIG_USE_DT_CODE_PARTITION=y`) and never touch the Teenage Engineering recovery bootloader (`0x00000`–`0x1FFFF`).
 
 1. Power off the SP-1 (hold **Function `••`** for **3 seconds** while stopped).
 2. Hold **Track 1 (`T1`) + Track 4 (`T4`)** simultaneously.
 3. While holding `T1+T4`, connect USB-C to your computer. All 4 Track LEDs glow solid.
-4. Open [solderless.engineering](https://solderless.engineering) in Chrome/Edge, select **`sp1-dub.bin`** (verify against `sp1-dub.bin.sha256`), flash, and unplug.
+4. Open [solderless.engineering](https://solderless.engineering) in Chrome/Edge, select **`takt-dub.bin`** (verify against `takt-dub.bin.sha256`), flash, and unplug.
 
 ---
 

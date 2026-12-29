@@ -1,6 +1,6 @@
-# `sp1-dub` — Dub Techno Firmware Design Spec for the SP-1
+# `takt-dub` — Dub Techno Firmware Design Spec for the SP-1
 
-An alternate firmware concept for the **Teenage Engineering Stem Player (SP-1)** inspired by [**Soft Wax**](https://rastapopolix.github.io/soft-wax/) (M-VAVE FM-1) and built directly on `sp1-drum`'s pure C11 architecture, verified nRF52840 HAL, and strict zero-heap real-time contract.
+An alternate firmware concept for the **Teenage Engineering Stem Player (SP-1)** inspired by [**Soft Wax**](https://rastapopolix.github.io/soft-wax/) (M-VAVE FM-1) and built directly on `takt-drum`'s pure C11 architecture, verified nRF52840 HAL, and strict zero-heap real-time contract.
 
 > [!NOTE]
 > **Status:** Ready for implementation (design spec locked). Based on the verified baseline in [`docs/ARCHITECTURE.md`](ARCHITECTURE.md), [`src/hal/hal_controls.h`](../src/hal/hal_controls.h), and [`.gemini/skills/sp1-hardware-map/SKILL.md`](../.gemini/skills/sp1-hardware-map/SKILL.md).
@@ -9,14 +9,14 @@ An alternate firmware concept for the **Teenage Engineering Stem Player (SP-1)**
 
 ## 1. Core Concept & Soft Wax Translation
 
-Where `sp1-drum` is a punchy **Euclidean drum machine + 303 acid bass + stereo ping-pong FX box**, **`sp1-dub`** flips the instrument's center of gravity to **deep, hypnotic dub techno**:
+Where `takt-drum` is a punchy **Euclidean drum machine + 303 acid bass + stereo ping-pong FX box**, **`takt-dub`** flips the instrument's center of gravity to **deep, hypnotic dub techno**:
 
 - **The Chord Stab is the lead voice:** minor 7th, minor 9th, sus4, and quartal stacks through a dark resonant filter, playable from the pads, an offbeat Euclidean/skank groove, or incoming USB-C MIDI notes.
-- **The 4-Line Delay is the second instrument:** inspired by Soft Wax / Xaoc Samarkanda, four cross-routable `6 kHz` tape delay lines (`A, B, C, D`, `1,024 ms`/line) sit inside the same `48 KB` SRAM budget that `sp1-drum` spent on `32 KB` stutter + `16 KB` delay.
+- **The 4-Line Delay is the second instrument:** inspired by Soft Wax / Xaoc Samarkanda, four cross-routable `6 kHz` tape delay lines (`A, B, C, D`, `1,024 ms`/line) sit inside the same `48 KB` SRAM budget that `takt-drum` spent on `32 KB` stutter + `16 KB` delay.
 - **Tactile Dub Moves under one hand:** holding `Function (••)` during playback turns the SP-1 into a live dub console (**Throw**, **Hold/Freeze**, **Reverse**, **Purge**, plus **Speed/Pitch**, **Feedback**, **Echo Cutoff**, and **Surface**).
 - **The 8 LEDs act as the "screenless record":** in the Dub/Home mode, the 4 Track LEDs glow with live **echo energy across lines `A–D`**, pulsing as stabs carve marks into the delay loops and slowly fade away.
 
-| Soft Wax (FM-1) | `sp1-dub` (SP-1) |
+| Soft Wax (FM-1) | `takt-dub` (SP-1) |
 |---|---|
 | One chord voice (VA/FM/organ/wavefold) | Track 2: 4-note paraphonic **Dub Chord Stab** (`m7`, `m9`, `sus4`, `quartal`, `dim7`, `min11`) |
 | Sub-bass line locked to chord root | Track 3: **Sub Bass** (root-locked, legato slide, soft clip, kick side-chain ducked) |
@@ -30,7 +30,7 @@ Where `sp1-drum` is a punchy **Euclidean drum machine + 303 acid bass + stereo p
 
 ## 2. System Architecture
 
-Reuses `sp1-drum`'s clean three-layer split (`src/core/`, `src/dsp/`, `src/hal/`) with zero Zephyr dependencies in DSP/core and zero dynamic allocation.
+Reuses `takt-drum`'s clean three-layer split (`src/core/`, `src/dsp/`, `src/hal/`) with zero Zephyr dependencies in DSP/core and zero dynamic allocation.
 
 ```mermaid
 flowchart LR
@@ -50,7 +50,7 @@ flowchart LR
         DLY["dub_delay.c: 4-Line Cross-Routed Tape Matrix (A, B, C, D) + Wow + Moves"]
     end
 
-    subgraph HAL["src/hal/ (Unchanged from sp1-drum)"]
+    subgraph HAL["src/hal/ (Unchanged from takt-drum)"]
         AUDIO["I2S0 EasyDMA 48 kHz (CS42L42 + TAS2505)"]
         CTRL["SAADC Faders + AIN0/1 Ladders + Fn GPIO"]
         LEDS["PWM2 Track LEDs + PWM3 Play LEDs"]
@@ -76,7 +76,7 @@ flowchart LR
 
 ## 3. 4-Voice Synthesis Engine (`src/dsp/dub_voices.{h,c}`)
 
-All voices reuse `sp1-drum`'s existing inline primitives from [`drum_voices.h`](../src/dsp/drum_voices.h): `k_sine_lut_256`, `k_wavefold_lut_256`, `sp1_soft_clip()`, `sp1_xorshift32_noise()`, and `sp1_svf_t` (Cytomic TPT SVF).
+All voices reuse `takt-drum`'s existing inline primitives from [`drum_voices.h`](../src/dsp/drum_voices.h): `k_sine_lut_256`, `k_wavefold_lut_256`, `sp1_soft_clip()`, `sp1_xorshift32_noise()`, and `sp1_svf_t` (Cytomic TPT SVF).
 
 ### Track 1 — Dub Kick (`sp1_dub_kick_t`)
 - **Topology:** Sine/triangle phase-accumulated body with exponential pitch drop + subtle click transient + soft-clip drive + gentle 1-pole low-pass for "warm Berlin thump" to "driven Basic Channel punch".
@@ -114,10 +114,10 @@ All voices reuse `sp1-drum`'s existing inline primitives from [`drum_voices.h`](
 
 ## 4. 4-Line Cross-Routed Delay Matrix (`src/dsp/dub_delay.{h,c}`)
 
-Replaces `sp1-drum`'s `32 KB` stutter looper + `16 KB` ping-pong delay with a **dedicated `48 KB` 4-line dub delay matrix**.
+Replaces `takt-drum`'s `32 KB` stutter looper + `16 KB` ping-pong delay with a **dedicated `48 KB` 4-line dub delay matrix**.
 
 ### Buffer Geometry & SRAM
-- **4 mono lines (`A`, `B`, `C`, `D`):** `6,144 × int16_t` samples each = `12,288 B` per line = **`49,152 B` (`48.0 KB`) total static SRAM** (identical total memory footprint to `sp1-drum`!).
+- **4 mono lines (`A`, `B`, `C`, `D`):** `6,144 × int16_t` samples each = `12,288 B` per line = **`49,152 B` (`48.0 KB`) total static SRAM** (identical total memory footprint to `takt-drum`!).
 - **Warm Tape Clock:** `6 kHz` (`8×` decimation from `48 kHz`), giving **`1,024 ms` max delay per line** (`4.10 s` chained) with linear-interpolated fractional read heads for clickless Doppler pitch glide, darker vintage tape character, and tape wow.
 - **Per-Line Feedback Path:** Read → **1-pole LPF (Echo Darkening)** → **Resonant TPT SVF coloration (optional shared/paired)** → **`sp1_soft_clip()` tape saturation** → cross-routing matrix → write back to line buffer.
 
@@ -178,7 +178,7 @@ Respects every verified SP-1 hardware constraint from [`sp1-hardware-map`](../.g
   - *Priority 2:* Active **Dub Move** animation (HOLD = steady breathing glow on frozen line; REVERSE = backward chase; THROW = white-hot flash; PURGE = fast collapse).
   - *Priority 3 (in Mode 1 DUB):* Live **Echo Energy Meters** for Delay Lines **`A, B, C, D`**—bright when a stab hits, dimming smoothly like Soft Wax's wearing grooves!
   - *Priority 4 (other modes):* Per-track trigger flashes (`255` accent / `200` normal / `32` idle / `8` muted).
-- **4 Side LEDs (`PWM3`):** Same proven priority stack as `sp1-drum`: `800 ms` Volume HUD → `1.68 s` Mode Toast → Quarter-Note Beat Chaser → `3.0 s` Battery Bar → Dim Active-Mode Glow.
+- **4 Side LEDs (`PWM3`):** Same proven priority stack as `takt-drum`: `800 ms` Volume HUD → `1.68 s` Mode Toast → Quarter-Note Beat Chaser → `3.0 s` Battery Bar → Dim Active-Mode Glow.
 
 ---
 
@@ -198,9 +198,9 @@ Respects every verified SP-1 hardware constraint from [`sp1-hardware-map`](../.g
 
 ## 7. Static SRAM & Cortex-M4F Cycle Budget Estimates
 
-Grounded directly in `sp1-drum`'s measured Zephyr `v4.3.1` + SDK `0.17.4` footprint (`256 KB` SRAM, `128 KB` CI gate; `128,000` cyc/block @ 64 MHz for 96 frames / `2.0 ms`):
+Grounded directly in `takt-drum`'s measured Zephyr `v4.3.1` + SDK `0.17.4` footprint (`256 KB` SRAM, `128 KB` CI gate; `128,000` cyc/block @ 64 MHz for 96 frames / `2.0 ms`):
 
-| Component | `sp1-drum` (Measured) | `sp1-dub` (Estimated) | Notes |
+| Component | `takt-drum` (Measured) | `takt-dub` (Estimated) | Notes |
 |---|---:|---:|---|
 | Zephyr + BSP + `src/hal/` | `~62.4 KB` | `~62.4 KB` | Unchanged |
 | `src/core/` (Seq + UI + Clock) | `1.2 KB` | `~1.3 KB` | Adds chord groove + dub-move state |
@@ -210,7 +210,7 @@ Grounded directly in `sp1-drum`'s measured Zephyr `v4.3.1` + SDK `0.17.4` footpr
 | **Worst-Case Audio CPU (96 frames)** | `50.7%` avg / `51.4%` peak | **`~44–50%` est.** | 4-note chord shares 1 stereo SVF; delay runs @ `6 kHz` (`8×` decim) |
 
 > [!TIP]
-> Because the 4-line delay runs at `6 kHz` (only **12 delay-matrix ticks per 96-frame block**!) and the 4-note chord stab shares one stereo Cytomic TPT SVF instead of four per-voice filters, **`sp1-dub` should comfortably stay inside the `<= 55%` real-time CPU budget (`70,400` cyc/block)**. We will verify this directly in `test_cycle_budget.c` on host and via `DWT->CYCCNT` on hardware/CI.
+> Because the 4-line delay runs at `6 kHz` (only **12 delay-matrix ticks per 96-frame block**!) and the 4-note chord stab shares one stereo Cytomic TPT SVF instead of four per-voice filters, **`takt-dub` should comfortably stay inside the `<= 55%` real-time CPU budget (`70,400` cyc/block)**. We will verify this directly in `test_cycle_budget.c` on host and via `DWT->CYCCNT` on hardware/CI.
 
 ---
 
@@ -220,8 +220,8 @@ Grounded directly in `sp1-drum`'s measured Zephyr `v4.3.1` + SDK `0.17.4` footpr
 - **Build Layout:** Single `main` branch with a **separate build variant** (`-DSP1_APP=drum` default vs `-DSP1_APP=dub`), sharing `boards/`, `drivers/`, `subsys/`, `src/hal/`, `euclid.c`, and `clock_sync.c` automatically so hardware/SAADC/I2S/LED fixes never drift between the two firmwares.
 - **Clean `app/main.cpp` Isolation:** Introduce a thin common engine adapter interface (e.g. `src/core/engine_api.h` with `sp1_engine_init()`, `sp1_engine_poll_ui()`, `sp1_engine_render_block()`, `sp1_engine_render_leds()`) and two small adapter files so `app/main.cpp` stays minimal and avoids `#ifdef` sprawl.
 - **Clear Firmware Artifact Names:**
-  - Zephyr outputs `zephyr.bin` by default, but we can give each variant a clear name using **`CONFIG_KERNEL_BIN_NAME="sp1-drum"`** / **`CONFIG_KERNEL_BIN_NAME="sp1-dub"`** (via per-variant Kconfig overlay `prj_dub.conf` or CMake) and/or rename during CI packaging.
-  - CI & Releases publish **`sp1-drum.bin`** (+ `sp1-drum.bin.sha256`) and **`sp1-dub.bin`** (+ `sp1-dub.bin.sha256`) side by side, both linked safely into `slot0_partition` at **`0x00020000`** (`CONFIG_USE_DT_CODE_PARTITION=y`) for Web Serial flashing via `solderless.engineering`.
+  - Zephyr outputs `zephyr.bin` by default, but we can give each variant a clear name using **`CONFIG_KERNEL_BIN_NAME="takt-drum"`** / **`CONFIG_KERNEL_BIN_NAME="takt-dub"`** (via per-variant Kconfig overlay `prj_dub.conf` or CMake) and/or rename during CI packaging.
+  - CI & Releases publish **`takt-drum.bin`** (+ `takt-drum.bin.sha256`) and **`takt-dub.bin`** (+ `takt-dub.bin.sha256`) side by side, both linked safely into `slot0_partition` at **`0x00020000`** (`CONFIG_USE_DT_CODE_PARTITION=y`) for Web Serial flashing via `solderless.engineering`.
 - **Delay Clock:** **`6 kHz` (`8×` warm tape decimation)**, `4 × 6,144 × int16_t` = **`1,024 ms` per line** (`4.10 s` chained), `48.0 KB` total SRAM.
 - **Mode 1 (`DUB` Home) Track LEDs:** Live **echo energy meters across lines `A–D`** (Soft Wax-style wearing grooves), falling back to trigger flashes in the other modes.
 
@@ -249,6 +249,6 @@ west build -b stem_player . --build-dir build-dub  -p auto -- -DSP1_APP=dub
    - Add `tests/test_dub_seq.c` and `tests/test_dub_ui_mapper.c`.
 4. **Phase 4 — Engine Adapter, Offline Simulator (`sim/sp1_dub_sim.c`), Build Variant & CI:**
    - Add thin engine adapter separating `drum` vs `dub` from `app/main.cpp`.
-   - Wire `-DSP1_APP=drum|dub` in `CMakeLists.txt` and `CONFIG_KERNEL_BIN_NAME` so builds produce `sp1-drum.bin` and `sp1-dub.bin` (with matching `.sha256` files) in `.github/workflows/ci.yml` and `release.yml`.
+   - Wire `-DSP1_APP=drum|dub` in `CMakeLists.txt` and `CONFIG_KERNEL_BIN_NAME` so builds produce `takt-drum.bin` and `takt-dub.bin` (with matching `.sha256` files) in `.github/workflows/ci.yml` and `release.yml`.
    - Add `sim/sp1_dub_sim.c` for offline 48 kHz `.wav` showcase rendering and a `dub` cycle-budget check confirming zero `-Wall -Wextra -Werror` warnings and SRAM `<= 128 KB`.
    - Add `docs/DUB_USER_MANUAL.md` once behavior is verified.

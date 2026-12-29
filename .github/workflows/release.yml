@@ -38,8 +38,8 @@ jobs:
         run: |
           set -euo pipefail
           ls -la dist
-          (cd dist && sha256sum -c sp1-drum.bin.sha256)
-          (cd dist && sha256sum -c sp1-dub.bin.sha256)
+          (cd dist && sha256sum -c takt-drum.bin.sha256)
+          (cd dist && sha256sum -c takt-dub.bin.sha256)
 
       - name: Publish GitHub Release with categorized notes
         env:
@@ -54,20 +54,20 @@ jobs:
 
           if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
             gh release upload "${TAG}" \
-              dist/sp1-drum.bin \
-              dist/sp1-drum.bin.sha256 \
-              dist/sp1-dub.bin \
-              dist/sp1-dub.bin.sha256 \
+              dist/takt-drum.bin \
+              dist/takt-drum.bin.sha256 \
+              dist/takt-dub.bin \
+              dist/takt-dub.bin.sha256 \
               --repo "${GITHUB_REPOSITORY}" \
               --clobber
           else
             gh release create "${TAG}" \
-              dist/sp1-drum.bin \
-              dist/sp1-drum.bin.sha256 \
-              dist/sp1-dub.bin \
-              dist/sp1-dub.bin.sha256 \
+              dist/takt-drum.bin \
+              dist/takt-drum.bin.sha256 \
+              dist/takt-dub.bin \
+              dist/takt-dub.bin.sha256 \
               --repo "${GITHUB_REPOSITORY}" \
-              --title "Takt ${TAG} (drum + dub)" \
+              --title "Takt ${TAG} (takt-drum + takt-dub)" \
               --generate-notes \
               --verify-tag \
               "${EXTRA_ARGS[@]}"

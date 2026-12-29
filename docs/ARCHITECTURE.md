@@ -94,7 +94,7 @@ flowchart LR
 
 ## 5. Memory & Real-Time Cycle Budget (Baseline vs. Measured Production Firmware)
 
-Measured on stock `ericlewis/sp1-midi` vs. complete `takt` Milestone 4 production firmware built with Zephyr `v4.3.1` + Zephyr SDK `0.17.4` (`-DBOARD=stem_player -DSNIPPET=cdc-acm-console`):
+Measured on stock `ericlewis/sp1-midi` vs. complete `takt` Milestone 4 production firmware built with Zephyr `v4.3.1` + Zephyr SDK `0.17.4` (`-DBOARD=stem_player`):
 
 | Component | FLASH (`slot0_partition`: 892 KB) | SRAM (`sram0`: 256 KB) | Notes |
 |---|---:|---:|---|

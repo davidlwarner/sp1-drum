@@ -7,7 +7,7 @@ if(NOT SP1_APP STREQUAL "drum" AND NOT SP1_APP STREQUAL "dub")
     message(FATAL_ERROR "Invalid SP1_APP='${SP1_APP}'. Expected 'drum' or 'dub'.")
 endif()
 
-# Layer per-variant Kconfig overlay (CONFIG_KERNEL_BIN_NAME="sp1-drum"|"sp1-dub")
+# Layer per-variant Kconfig overlay (CONFIG_KERNEL_BIN_NAME="takt-drum"|"takt-dub")
 list(APPEND EXTRA_CONF_FILE "${CMAKE_CURRENT_SOURCE_DIR}/prj_${SP1_APP}.conf")
 
 # Custom board definitions live in boards/
@@ -90,6 +90,12 @@ target_include_directories(app PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/include
     ${ZEPHYR_BASE}/lib/midi2
 )
+
+if(SP1_APP STREQUAL "dub")
+    target_compile_definitions(app PRIVATE TAKT_USB_PRODUCT_NAME="Takt Dub")
+else()
+    target_compile_definitions(app PRIVATE TAKT_USB_PRODUCT_NAME="Takt Drum")
+endif()
 
 # C++17, no exceptions/RTTI for embedded.
 target_compile_features(app PRIVATE cxx_std_17)

@@ -35,7 +35,10 @@ USBD_DEVICE_DEFINE(sp_usbd,
 
 USBD_DESC_LANG_DEFINE(sp_lang);
 USBD_DESC_MANUFACTURER_DEFINE(sp_mfr, "Teenage Engineering");
-USBD_DESC_PRODUCT_DEFINE(sp_product, "Takt");
+#ifndef TAKT_USB_PRODUCT_NAME
+#define TAKT_USB_PRODUCT_NAME "Takt"
+#endif
+USBD_DESC_PRODUCT_DEFINE(sp_product, TAKT_USB_PRODUCT_NAME);
 USBD_DESC_CONFIG_DEFINE(sp_fs_cfg, "FS Configuration");
 
 USBD_CONFIGURATION_DEFINE(sp_fs_config, 0, 125, &sp_fs_cfg);

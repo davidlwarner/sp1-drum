@@ -53,7 +53,7 @@ void render_wake_hold_progress(leds::Leds* leds, int64_t elapsed_ms) {
 }
 
 void abort_wake_to_system_off(AppMachine& m) {
-    LOG_INF("Takt: Function released early (< 1.5 s) — returning to SYSTEM_OFF");
+    LOG_INF("%s: Function released early (< 1.5 s) — returning to SYSTEM_OFF", sp1_engine_name());
     if (m.leds != nullptr) {
         m.leds->all_off();
     }
@@ -125,12 +125,12 @@ static void idle_entry(void* o) {
             sp1_ui_power_hold_init(&m.standby_wake_hold, false);
             // Immediately light Play 1 LED so user sees confirmation that Function woke the MCU.
             render_wake_hold_progress(m.leds, 0);
-            LOG_INF("Takt: SYSTEM_OFF GPIO wake — hold Function 1.5 s to power on");
+            LOG_INF("%s: SYSTEM_OFF GPIO wake — hold Function 1.5 s to power on", sp1_engine_name());
             return;
         }
     }
 
-    LOG_INF("Takt: Idle -> Entering standalone Running state");
+    LOG_INF("%s: Idle -> Entering standalone Running state", sp1_engine_name());
 }
 
 static smf_state_result idle_run(void* o) {
@@ -217,7 +217,8 @@ static void running_entry(void* o) {
     if (!m.boot_report_printed && m.boot_report_due_ms == 0) {
         m.boot_report_due_ms = k_uptime_get() + kBootReportDelayMs;
     }
-    LOG_INF("Takt: Running (48 kHz I2S0 audio=%s + 50 Hz control loop)",
+    LOG_INF("%s: Running (48 kHz I2S0 audio=%s + 50 Hz control loop)",
+            sp1_engine_name(),
             m.audio_active ? "active" : "fallback");
 }
 
@@ -535,7 +536,7 @@ static smf_state_result deep_sleep_run(void* o) {
             (m.power != nullptr) && m.power->is_external_power_present();
 
         if (!vbus_present) {
-            LOG_INF("Takt: Battery power — entering hardware SYSTEM_OFF");
+            LOG_INF("%s: Battery power — entering hardware SYSTEM_OFF", sp1_engine_name());
             if (m.leds != nullptr) {
                 m.leds->all_off();
             }
@@ -554,14 +555,15 @@ static smf_state_result deep_sleep_run(void* o) {
          * codecs muted, sequencer stopped) waiting for a new 1.5 s Function hold. */
         m.soft_off_standby = true;
         sp1_ui_power_hold_init(&m.standby_wake_hold, false);
-        LOG_INF("Takt: USB-C VBUS present — entered soft-off standby (hold Function 1.5 s to power on)");
+        LOG_INF("%s: USB-C VBUS present — entered soft-off standby (hold Function 1.5 s to power on)",
+                sp1_engine_name());
     }
 
     /* Phase 2: USB-C Soft-Off Standby loop */
     if (m.power != nullptr) {
         m.power->service_tick();
         if (!m.power->is_external_power_present()) {
-            LOG_INF("Takt: USB-C unplugged in standby — entering hardware SYSTEM_OFF");
+            LOG_INF("%s: USB-C unplugged in standby — entering hardware SYSTEM_OFF", sp1_engine_name());
             if (m.leds != nullptr) {
                 m.leds->all_off();
             }

@@ -53,8 +53,8 @@ The SP-1 includes a factory hardware bootloader in protected flash (`0x00000..0x
 
 1. **Power off your SP-1:** Stop playback (`Play`), then hold **`Function (••)`** for 3 seconds until the LEDs fade out into `SYSTEM_OFF`.
 2. **Enter `T1+T4` Bootloader Mode:** Hold **`Track 1 (T1)` + `Track 4 (T4)`** while plugging in USB-C until all 4 corner Track LEDs illuminate solid.
-3. **Download `zephyr.bin`:** Grab `zephyr.bin` from [**GitHub Releases**](https://github.com/davidlwarner/takt/releases) or download the `takt-firmware` artifact from the latest passing [**GitHub Actions CI**](https://github.com/davidlwarner/takt/actions/workflows/ci.yml) run.
-4. **Flash via Web Serial:** Open [`https://solderless.engineering`](https://solderless.engineering) in Chrome or Edge, connect over Web Serial, and flash `zephyr.bin`.
+3. **Download firmware (`takt-drum.bin` or `takt-dub.bin`):** Grab the variant binary from [**GitHub Releases**](https://github.com/davidlwarner/takt/releases) or download the `takt-drum-firmware` / `takt-dub-firmware` artifact from the latest passing [**GitHub Actions CI**](https://github.com/davidlwarner/takt/actions/workflows/ci.yml) run.
+4. **Flash via Web Serial:** Open [`https://solderless.engineering`](https://solderless.engineering) in Chrome or Edge, connect over Web Serial, and flash `takt-drum.bin` (or `takt-dub.bin`).
 
 ---
 

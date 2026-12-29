@@ -3,7 +3,7 @@
 
 /**
  * @file engine_api.h
- * @brief Thin variant-agnostic engine adapter separating sp1-drum and sp1-dub
+ * @brief Thin variant-agnostic engine adapter separating takt-drum and takt-dub
  *        from app/main.cpp and app/AppStateMachine.cpp (zero #ifdef sprawl).
  *
  * Exactly one implementation file is linked per firmware variant:

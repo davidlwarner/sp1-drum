@@ -23,7 +23,7 @@ static float g_dsp_send_l[SP1_AUDIO_BLOCK_FRAMES];
 static float g_dsp_send_r[SP1_AUDIO_BLOCK_FRAMES];
 
 const char *sp1_engine_name(void) {
-    return "sp1-drum";
+    return "takt-drum";
 }
 
 void sp1_engine_init(void) {
