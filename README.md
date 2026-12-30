@@ -9,7 +9,7 @@
 - **`takt-dub` (`takt-dub.bin`):** 5-mode dub techno console centered on **4-note dub chord stabs** (4 synth engines, 6 voicings), a **root-locked side-chained sub bass**, vinyl/tape surface texture, and a **4-line cross-routable `6 kHz` tape delay matrix (`A–D`)** with one-handed **Live Dub Moves** (`Throw`, `Freeze`, `Reverse`, `Purge`).
 - **`takt-hiphop` (`takt-hiphop.bin`):** 5-mode SP-303/404 lo-fi hip-hop beatbox featuring **Kick/808**, **Boom-Bap Snare/Rim**, **Swung Hat/Shaker**, and **4-Bar Jazz/Lo-Fi Chords** (*Rhodes / Wurlitzer / Tape Brass / Organ* + optional Root Bass layer) playable as live **MPC Chop Pads**, ±35 ms J Dilla micro-timing pocket + `50–70%` MPC swing, and a `48 KB` SP-303/404 FX bus (**Momentary Vinyl Brake**, **DJFX Looper**, **Vinyl Sim Pump**, **12-Bit Grit**, **Wow/Flutter**, **Crackle**, and **Warm Tape Echo**).
 
-> **Interactive Manuals & Flashing Walkthrough:** Visit [**davidlwarner.github.io/takt**](https://davidlwarner.github.io/takt/), or browse the markdown docs directly: [`docs/USER_MANUAL.md`](docs/USER_MANUAL.md) (`takt-drum`), [`docs/DUB_USER_MANUAL.md`](docs/DUB_USER_MANUAL.md) (`takt-dub`), [`docs/HIPHOP_USER_MANUAL.md`](docs/HIPHOP_USER_MANUAL.md) (`takt-hiphop`), and [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+> **Interactive Manuals & Flashing Walkthrough:** Visit [**davidlwarner.github.io/takt**](https://davidlwarner.github.io/takt/), or browse the markdown docs directly: [`docs/USER_MANUAL.md`](docs/USER_MANUAL.md) (`takt-drum`), [`docs/DUB_USER_MANUAL.md`](docs/DUB_USER_MANUAL.md) (`takt-dub`), [`docs/HIPHOP_USER_MANUAL.md`](docs/HIPHOP_USER_MANUAL.md) (`takt-hiphop`), [`docs/FLAVOR_ROADMAP.md`](docs/FLAVOR_ROADMAP.md), and [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
 ---
 
